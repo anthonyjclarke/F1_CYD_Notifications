@@ -6,9 +6,9 @@ Reviewed on 1 November 2026 against the local `0.10.0-dev` working tree. The rev
 
 The firmware has clear feature boundaries, fixed-size race storage, useful debug logging and careful notification/result ownership. Its main structural constraint is that implementation and global state largely live in headers. The scheduler uses `millis()` timers, but several jobs execute synchronous network/filesystem work once selected. Responsiveness therefore depends on those operations finishing quickly.
 
-The most urgent remaining findings are missing serial parser bounds checks and unauthenticated local management access. Schedule validation/cache integrity and shared-buffer synchronization follow. The findings below are source-level observations; they are not claims of exploitation or a complete security audit.
+The most urgent remaining finding is unauthenticated local management access. HTTPS trust, schedule validation/cache integrity and shared-buffer synchronization follow. Serial parser bounds checks now have a source fix and sanitizer-backed regression evidence, described below. These are source-level observations; they are not claims of exploitation or a complete security audit.
 
-The phased roadmap in [Implementation Plan](IMPLEMENTATION_PLAN.md) maps every finding to implementation tasks, dependencies, acceptance checks and release milestones. Its tasks remain planned until implementation and verification evidence are recorded.
+The phased roadmap in [Implementation Plan](IMPLEMENTATION_PLAN.md) maps every finding to implementation tasks, dependencies, acceptance checks and release milestones, and records completed work separately from outstanding hardware acceptance. The local build and migration contract are recorded in [Baseline](BASELINE.md).
 
 ---
 
@@ -16,7 +16,7 @@ The phased roadmap in [Implementation Plan](IMPLEMENTATION_PLAN.md) maps every f
 
 ### Live-session animation
 
-The static 100 × 40 car is now sampled at 70 × 28 pixels, accelerates left to right and leaves six expanding gray smoke puffs. Each visit plays one 4.2-second pass, including time for the smoke to leave, then advances to event details. Touch still advances immediately. The animation repeats on the next visit while the session remains active.
+The static 100 × 40 car is now sampled at 70 × 28 pixels, accelerates left to right and leaves six expanding gray smoke puffs. Each visit plays one 4.2-second pass, including time for the smoke to leave, then advances to event details. Screen advancement is automatic; touch input has since been removed at the user's request. The animation repeats on the next visit while the session remains active.
 
 `include/race_animation.h` renders a narrow strip at up to 25 frames per second with a 640-byte scanline buffer. It does not allocate heap memory or add delays. Each composed scanline replaces the old pixels directly. Actual SPI tearing, color fidelity and frame rate still require hardware verification.
 
@@ -28,13 +28,23 @@ Running sessions are checked independently of their local start date so they rem
 
 ---
 
+## Hardening Completed
+
+### Improv serial parser bounds
+
+The parser now limits incoming RPC payloads to 118 bytes so the header, payload and checksum fit its 128-byte buffer. Minimum RPC size and all nested credential offsets/lengths are checked before reading or constructing strings. Unsupported extra parameters, invalid checksums and credentials that cannot be represented by the C-string callbacks are rejected. Optional callback pointers start null. Partial frames expire after a one-second service gap; header resynchronization and both installer reply patches are retained.
+
+`python3 tests/improv/run_tests.py` passes against the production library with fatal AddressSanitizer and UndefinedBehaviorSanitizer checks. Coverage includes all 256 outer length values, 65,536 nested credential-length combinations, maximum valid credentials, truncation/expiry, checksum rejection, recovery, consecutive installer requests and millisecond rollover. See `tests/improv/README.md` for the continuous-stream truncation limitation and exact test scope. ESP32 UART, browser Web Serial and actual provisioning still need device regression checks; the existing blocking connection/scan behavior remains Phase 4 work.
+
+---
+
+### Touch input retired
+
+The user reports nonfunctional touch and explicitly requests its removal. Touch initialization/calibration, polling, manual screen advancement, the startup skip prompt and touch build flags are removed. The held-touch finding is retired by removing the input path, rather than claiming calibrated/debounced touch support. Startup completion and normal rotation remain automatic and pass the host display regressions.
+
+---
+
 ## Outstanding Findings
-
-### High – Improv parser can exceed its buffers
-
-`lib/ImprovWiFi/src/ImprovWiFiLibrary.cpp`, in `handleSerial()` and `parseImprovSerial()`, accepts the incoming payload length without comparing the resulting frame size to the 128-byte `_buffer`. Subsequent writes can exceed that array. `parseImprovData()` also reads command/length and credential fields without first proving that those offsets fit the payload. A malformed USB serial frame can corrupt memory or access bytes outside the received payload.
-
-Bound the frame before storing bytes, require the minimum RPC length, and validate SSID/password lengths before indexing or constructing strings. Add malformed/truncated-frame tests while preserving the existing installer parser patches. This remains unfixed in the display change.
 
 ### High – Local settings and OTA have no authentication
 
@@ -54,7 +64,7 @@ Validate schema, calendar fields and required session ordering into temporary ra
 
 ### Medium – Synchronous tasks can pause the animation and installer
 
-`checkNotifications()`, `handleTelegramRequests()`, `checkResultsPolling()` and `checkScheduleRefresh()` run synchronous HTTPS requests from `src/main.cpp`. Results fetches are sequential, with a ten-second timeout for each request, and the schedule timeout is fifteen seconds. Improv Wi-Fi connection attempts can also block for fifteen seconds. These calls prevent the main loop from servicing animation, touch and serial requests during that time.
+`checkNotifications()`, `handleTelegramRequests()`, `checkResultsPolling()` and `checkScheduleRefresh()` run synchronous HTTPS requests from `src/main.cpp`. Results fetches are sequential, with a ten-second timeout for each request, and the schedule timeout is fifteen seconds. Improv Wi-Fi connection attempts can also block for fifteen seconds. These calls prevent the main loop from servicing animation and serial requests during that time.
 
 The new animation itself is cooperative and resumes from elapsed time, so a stall can skip frames or finish the pass immediately when control returns. Move slow jobs to bounded steps or an appropriate worker/queue design if uninterrupted animation or serial responsiveness is required. HTTP/socket behavior and watchdog handling need device tests.
 
@@ -76,10 +86,6 @@ Add explicit valid-schedule and season-complete states, and use a signed date de
 
 Use a checked temporary write and rename for critical files, report failures to the caller/UI, and retain the prior valid file. Do not automatically retry an ambiguous Telegram transport failure as though delivery were known to have failed.
 
-### Low – Held touch advances repeatedly
-
-`checkTouch()` in `src/main.cpp` invokes manual advance on every loop while the controller reports a press. A held finger can skip several screens, including immediately bypassing the new animation. Track press/release edges and debounce/calibrate on the physical panel.
-
 ### Low – Web schedule status becomes stale without refresh
 
 The embedded UI polls `/api/status` and updates countdown text, but fetches schedule/races/standings only at page load or explicit Refresh. It can retain an old race across automatic firmware schedule changes. The browser also classifies a session as past at its start and may show all sessions as done during the GP, even though the TFT uses a nominal live-session window. Poll schedule ownership changes or periodically reload relevant data, and apply session durations consistently if live browser status is desired.
@@ -90,7 +96,7 @@ The embedded UI polls `/api/status` and updates countdown text, but fetches sche
 
 ### Low – Tooling and documentation drift
 
-`tools/generate_f1_car.py` hardcodes a different user's absolute checkout path and imports Pillow, which is absent from the system Python used for this review. It should resolve paths from `__file__` and document its optional dependency. The firmware builds without running that generator.
+The car generator's portability issue is resolved: `tools/generate_f1_car.py` derives paths from `__file__`, and the README documents optional Pillow use. A temporary checkout-path run reproduces the header and previews. Normal firmware builds use the checked-in header without running the generator. The remaining documentation and dependency/workflow drift below is still open.
 
 `CLAUDE.md`, `README.md` and portions of `FUNCTIONAL_SPEC.md` describe older versions or removed behavior, including bot initialization, the unused results cache and an old upcoming-only calendar model. Dependency ranges and the shared workflow's `@main` reference also mean a later build can resolve different code. Keep released versus working behavior explicit and consider immutable release tooling references.
 
@@ -98,16 +104,16 @@ The embedded UI polls `/api/status` and updates countdown text, but fetches sche
 
 ## Validation and Limits
 
-`pio run -e cyd` succeeds with the installed toolchain. The build resolves TFT_eSPI `2.5.43`, ArduinoJson `7.4.3`, WiFiManager `2.0.17`, ESPAsyncWebServer `3.12.0`, AsyncTCP `3.5.0`, ElegantOTA `3.1.7` and ezTime `0.8.3`. This is a local development build, not a published release.
+The parser-hardening build, `pio run -e cyd`, succeeds with the installed toolchain. It resolves TFT_eSPI `2.5.43`, ArduinoJson `7.4.2`, WiFiManager `2.0.17+sha.4131fe6`, ESPAsyncWebServer `3.10.0`, AsyncTCP `3.4.10`, ElegantOTA `3.1.7` and ezTime `0.8.3`. Application usage is 1,430,393 bytes; static RAM is 55,092 bytes. This is a local development build, not a published release. The retained pre-hardening image and dependency/toolchain details are recorded in `docs/BASELINE.md`.
 
 `python3 tools/preview_race_animation.py` produces a replayable browser preview and a static contact sheet using pixels exported by the host renderer. The contact sheet was visually inspected for the smaller car, smoke trail, clipping and road alignment; browser typography is an approximation.
 
-`python3 tests/host/run_tests.py` passes with AddressSanitizer and UndefinedBehaviorSanitizer. It exercises actual display/time headers with deterministic clock and hardware/network stubs: GP entry/end, a session crossing local midnight, countdown and full redraws, exact animation completion, touch cancellation, phase cancellation, ordinary timed rotation, live entry near a rotation deadline, clipping, smoke/car composition, pixel cleanup, frame cadence, byte-swap restoration and 32-bit millisecond rollover.
+`python3 tests/host/run_tests.py` passes with AddressSanitizer and UndefinedBehaviorSanitizer. It exercises actual display/time headers with deterministic clock and hardware/network stubs: GP entry/end, a session crossing local midnight, countdown and full redraws, exact animation completion, phase cancellation, ordinary timed rotation, live entry near a rotation deadline, clipping, smoke/car composition, pixel cleanup, frame cadence, byte-swap restoration and 32-bit millisecond rollover.
 
-Physical TFT smoothness, SPI color transfer, calibrated touch, live network concurrency, notifications and OTA were not tested. No firmware was flashed. The outstanding findings above remain review recommendations except for the display timing/transition corrections explicitly described as completed.
+The user reports working automatic startup/live animation, smoothness, text placement and rotation, but later clarifies that touch is nonfunctional and colors still appear grey. Touch is now removed at their request, and the local car is bright red with yellow detailing. These changes need physical confirmation. Their serial log supplies 181,048 bytes free heap immediately after setup; exact image identity is unconfirmed. Dedicated session-boundary tests, live network concurrency, notifications and OTA remain unverified. No firmware was flashed by the agent. The outstanding findings above remain review recommendations except for changes explicitly described as completed.
 
 ---
 
 ## Optional Visual Directions
 
-A short stationary burnout before acceleration would make the launch more noticeable. A checkered-flag wipe could bridge the exit to event details. A setting for animation speed or enabling/disabling the effect would let users choose between motion and a quieter display. The current implementation keeps the existing charcoal/red livery and uses one pass per live-countdown visit.
+A short stationary burnout before acceleration would make the launch more noticeable. A checkered-flag wipe could bridge the exit to event details. A setting for animation speed or enabling/disabling the effect would let users choose between motion and a quieter display. The current implementation uses bright red/yellow livery after user hardware feedback and one pass per live-countdown visit.

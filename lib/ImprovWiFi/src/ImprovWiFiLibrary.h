@@ -49,6 +49,8 @@ private:
 
   uint8_t _buffer[128];
   uint8_t _position = 0;
+  uint32_t _lastByteMs = 0;
+  static constexpr uint32_t SERIAL_FRAME_TIMEOUT_MS = 1000;
 
   Stream *serial;
 
@@ -63,8 +65,8 @@ private:
 
   // improv SDK
   bool parseImprovSerial(size_t position, uint8_t byte, const uint8_t *buffer);
-  ImprovTypes::ImprovCommand parseImprovData(const std::vector<uint8_t> &data, bool check_checksum = true);
-  ImprovTypes::ImprovCommand parseImprovData(const uint8_t *data, size_t length, bool check_checksum = true);
+  bool parseImprovData(const std::vector<uint8_t> &data, ImprovTypes::ImprovCommand &command, bool check_checksum = true);
+  bool parseImprovData(const uint8_t *data, size_t length, ImprovTypes::ImprovCommand &command, bool check_checksum = true);
   std::vector<uint8_t> build_rpc_response(ImprovTypes::Command command, const std::vector<std::string> &datum, bool add_checksum);
 
 public:
@@ -158,7 +160,7 @@ public:
   bool isConnected();
 
 private:
-  OnImprovError *onImproErrorCallback;
-  OnImprovConnected *onImprovConnectedCallback;
-  CustomConnectWiFi *customConnectWiFiCallback;
+  OnImprovError *onImproErrorCallback = nullptr;
+  OnImprovConnected *onImprovConnectedCallback = nullptr;
+  CustomConnectWiFi *customConnectWiFiCallback = nullptr;
 };

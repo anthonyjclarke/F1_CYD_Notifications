@@ -5,7 +5,7 @@ F1 race schedule display and Telegram notification system for ESP32-2432S028R. F
 ## Hardware
 - **MCU**: ESP32-2432S028R (2.8" Cheap Yellow Display)
 - **Display**: ILI9341 TFT, 240×320 (landscape: 320×240)
-- **Touch**: XPT2046 resistive touchscreen (tap to advance display)
+- **Input**: automatic screen advancement; touch support removed at the user's request
 - **Onboard RGB LED**: Active-LOW, GPIO 4/16/17 — boot status indicator
 - **Onboard LDR**: GPIO 34 — ADC for auto-brightness (brightness=0 enables it)
 - **Storage**: LittleFS internal flash + microSD (HSPI) for optional screenshots
@@ -13,8 +13,6 @@ F1 race schedule display and Telegram notification system for ESP32-2432S028R. F
 ## Pin Mapping
 | Function        | GPIO | Notes                      |
 |-----------------|------|---------------------------|
-| Touch CS        | 33   | SPI @ 2.5 MHz              |
-| Touch IRQ       | 36   | Input-only pin             |
 | RGB LED Red     | 4    | Active LOW                 |
 | RGB LED Green   | 16   | Active LOW                 |
 | RGB LED Blue    | 17   | Active LOW                 |
@@ -70,7 +68,6 @@ F1 race schedule display and Telegram notification system for ESP32-2432S028R. F
 
 ## Known Quirks
 - Timezones: `applyTimezone()` uses the built-in POSIX table (`TIMEZONE_POSIX`) via `setPosix()`. Never rely on ezTime `setLocation()` – its `timezoned.rop.nl` lookup times out and serves stale rules; it is only the fallback for unknown names. A zone added to the web UI dropdown must be added to the table. `GMT±N` = UTC±N (not Etc/ sign).
-- Touch calibration untested (approximate: {300, 3600, 300, 3600, 7}).
 - Results not cached across reboots (cacheResults() never called).
 - `track_images.h` and `web_about.h` are unused scaffold, moved to `archive/` — not `#include`d anywhere. The web UI "About" section is hand-inlined in `web_server.h`; edit it there, not in the archived `web_about.h`.
 - mDNS name and DHCP hostname are both `MDNS_HOSTNAME` (compile-time); two devices on one LAN need different values or `.local` resolution conflicts.

@@ -21,13 +21,24 @@ Version scheme: `MAJOR.MINOR.PATCH`
 
 ### Added
 
+- Startup title and credits screen after boot data loading, using the car-and-smoke animation for one 4.2-second pass. Credits name Anthony Clarke and schedule/results sources sportstimes / Jolpica. Completion enters the first normal screen automatically; serial and OTA continue to be serviced during the intro.
 - Live-session countdown animation: a smaller 70 × 28 car accelerates across the screen with trailing smoke, then advances after a 4.2-second pass. Timing is configurable in `include/config.h`.
 - Project guidance in `AGENTS.md`, a source review in `docs/CODE_ANALYSIS.md`, and host display regression checks in `tests/host/`.
 
 ### Fixed
 
+- Improv serial input now checks frame capacity and nested Wi-Fi credential lengths before access, rejects malformed packets, and expires partial frames after a one-second service gap. Installer reply compatibility patches are retained; sanitizer-backed parser checks cover malformed input and recovery.
 - Post-race display and web schedule classification now start at the nominal GP finish, allowing the live GP animation to appear during the race.
 - Sessions crossing local midnight remain eligible for the live countdown. Screen changes clear partial-redraw state and cancel any running animation.
+
+### Changed
+
+- Changed the startup and live-session car to bright red bodywork with yellow detailing and clearer wheel/helmet details after the silver-blue palette still appeared grey on the CYD. The updated palette still needs physical confirmation.
+- Car asset generator resolves output paths from its own location; Pillow is optional and is not needed for normal firmware builds.
+
+### Removed
+
+- Touch initialization, calibration, polling, manual screen advancement, startup skip prompt and touch build flags at the user's request. Screens and the startup intro advance automatically.
 
 ---
 

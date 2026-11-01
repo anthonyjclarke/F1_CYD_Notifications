@@ -1,19 +1,35 @@
 #include "ImprovWiFiLibrary.h"
+#include <cstring>
 
 void ImprovWiFi::handleSerial()
 {
 
+  // A truncated packet must not keep consuming later installer requests.
+  // Unsigned subtraction also handles the 32-bit millis() rollover.
+  const uint32_t nowMs = millis();
+  if (_position > 0 && nowMs - _lastByteMs >= SERIAL_FRAME_TIMEOUT_MS)
+  {
+    _position = 0;
+    setError(ImprovTypes::ERROR_INVALID_RPC);
+    onErrorCallback(ImprovTypes::ERROR_INVALID_RPC);
+  }
+
   if (serial->available() > 0)
   {
     uint8_t b = serial->read();
+    _lastByteMs = nowMs;
 
-    if (parseImprovSerial(_position, b, _buffer))
+    if (_position < sizeof(_buffer) && parseImprovSerial(_position, b, _buffer))
     {
       _buffer[_position++] = b;
     }
     else
     {
+      const bool restartHeader = _position != 0 && b == 'I';
       _position = 0;
+      // Preserve a possible overlapping header after noise or a bad checksum.
+      // A successfully consumed checksum is never a new header byte.
+      if (restartHeader) _buffer[_position++] = b;
     }
   }
 }
@@ -144,7 +160,7 @@ void ImprovWiFi::sendDeviceUrl(ImprovTypes::Command cmd)
 
   const IPAddress address = WiFi.localIP();
   char buffer[16];
-  sprintf(buffer, "%d.%d.%d.%d", address[0], address[1], address[2], address[3]);
+  snprintf(buffer, sizeof(buffer), "%d.%d.%d.%d", address[0], address[1], address[2], address[3]);
   std::string ipStr = std::string{buffer};
 
   if (improvWiFiParams.deviceUrl.empty())
@@ -236,6 +252,7 @@ inline void ImprovWiFi::replaceAll(std::string &str, const std::string &from, co
 
 bool ImprovWiFi::parseImprovSerial(size_t position, uint8_t byte, const uint8_t *buffer)
 {
+  if (position >= sizeof(_buffer)) return false;
   if (position == 0)
     return byte == 'I';
   if (position == 1)
@@ -252,8 +269,20 @@ bool ImprovWiFi::parseImprovSerial(size_t position, uint8_t byte, const uint8_t 
   if (position == 6)
     return byte == ImprovTypes::IMPROV_SERIAL_VERSION;
 
-  if (position <= 8)
+  if (position == 7)
+    return byte == ImprovTypes::TYPE_RPC;
+
+  if (position == 8)
+  {
+    // Nine header bytes plus payload plus checksum must fit in _buffer.
+    if (byte < 2 || byte > sizeof(_buffer) - 10)
+    {
+      setError(ImprovTypes::ERROR_INVALID_RPC);
+      onErrorCallback(ImprovTypes::ERROR_INVALID_RPC);
+      return false;
+    }
     return true;
+  }
 
   uint8_t type = buffer[7];
   uint8_t data_len = buffer[8];
@@ -269,7 +298,7 @@ bool ImprovWiFi::parseImprovSerial(size_t position, uint8_t byte, const uint8_t 
 
     if (checksum != byte)
     {
-      _position = 0;
+      setError(ImprovTypes::Error::ERROR_INVALID_RPC);
       onErrorCallback(ImprovTypes::Error::ERROR_INVALID_RPC);
       return false;
     }
@@ -277,8 +306,16 @@ bool ImprovWiFi::parseImprovSerial(size_t position, uint8_t byte, const uint8_t 
     if (type == ImprovTypes::ImprovSerialType::TYPE_RPC)
     {
       _position = 0;
-      auto command = parseImprovData(&buffer[9], data_len, false);
-      onCommandCallback(command);
+      ImprovTypes::ImprovCommand command;
+      if (parseImprovData(&buffer[9], data_len, command, false))
+      {
+        onCommandCallback(command);
+      }
+      else
+      {
+        setError(ImprovTypes::ERROR_INVALID_RPC);
+        onErrorCallback(ImprovTypes::ERROR_INVALID_RPC);
+      }
       // cyd-web-installer patch: upstream returns the callback's result
       // here, so handleSerial() stores this checksum byte as byte 0 of the next
       // frame and that frame is dropped - every second request goes
@@ -291,57 +328,65 @@ bool ImprovWiFi::parseImprovSerial(size_t position, uint8_t byte, const uint8_t 
   return false;
 }
 
-ImprovTypes::ImprovCommand ImprovWiFi::parseImprovData(const std::vector<uint8_t> &data, bool check_checksum)
+bool ImprovWiFi::parseImprovData(const std::vector<uint8_t> &data, ImprovTypes::ImprovCommand &command, bool check_checksum)
 {
-  return parseImprovData(data.data(), data.size(), check_checksum);
+  return parseImprovData(data.data(), data.size(), command, check_checksum);
 }
 
-ImprovTypes::ImprovCommand ImprovWiFi::parseImprovData(const uint8_t *data, size_t length, bool check_checksum)
+bool ImprovWiFi::parseImprovData(const uint8_t *data, size_t length, ImprovTypes::ImprovCommand &improv_command, bool check_checksum)
 {
-  ImprovTypes::ImprovCommand improv_command;
+  improv_command = {};
+  // Prove both fixed fields and the optional checksum exist before reading.
+  if (!data || length < 2U + (check_checksum ? 1U : 0U)) return false;
+  const size_t body_end = length - (check_checksum ? 1U : 0U);
   ImprovTypes::Command command = (ImprovTypes::Command)data[0];
   uint8_t data_length = data[1];
 
-  if (data_length != length - 2 - check_checksum)
-  {
-    improv_command.command = ImprovTypes::Command::UNKNOWN;
-    return improv_command;
-  }
+  if (data_length != body_end - 2) return false;
 
   if (check_checksum)
   {
     uint8_t checksum = data[length - 1];
 
     uint32_t calculated_checksum = 0;
-    for (uint8_t i = 0; i < length - 1; i++)
+    for (size_t i = 0; i < length - 1; i++)
     {
       calculated_checksum += data[i];
     }
 
     if ((uint8_t)calculated_checksum != checksum)
     {
-      improv_command.command = ImprovTypes::Command::BAD_CHECKSUM;
-      return improv_command;
+      return false;
     }
   }
 
   if (command == ImprovTypes::Command::WIFI_SETTINGS)
   {
+    if (data_length < 2) return false;  // SSID length and password length
     uint8_t ssid_length = data[2];
-    uint8_t ssid_start = 3;
+    const size_t ssid_start = 3;
     size_t ssid_end = ssid_start + ssid_length;
 
+    if (ssid_length == 0 || ssid_length > 32 || ssid_end >= body_end) return false;
     uint8_t pass_length = data[ssid_end];
     size_t pass_start = ssid_end + 1;
-    size_t pass_end = pass_start + pass_length;
+    if (pass_length > 64 || pass_length != body_end - pass_start) return false;
 
-    std::string ssid(data + ssid_start, data + ssid_end);
-    std::string password(data + pass_start, data + pass_end);
-    return {.command = command, .ssid = ssid, .password = password};
+    // Callbacks take C strings, so embedded NULs would silently change credentials.
+    if (std::memchr(data + ssid_start, 0, ssid_length) ||
+        std::memchr(data + pass_start, 0, pass_length)) return false;
+    improv_command.ssid.assign(reinterpret_cast<const char *>(data + ssid_start), ssid_length);
+    improv_command.password.assign(reinterpret_cast<const char *>(data + pass_start), pass_length);
+  }
+  else if ((command == ImprovTypes::GET_CURRENT_STATE ||
+            command == ImprovTypes::GET_DEVICE_INFO ||
+            command == ImprovTypes::GET_WIFI_NETWORKS) && data_length != 0)
+  {
+    return false;
   }
 
   improv_command.command = command;
-  return improv_command;
+  return true;
 }
 
 void ImprovWiFi::setState(ImprovTypes::State state)

@@ -4,7 +4,7 @@
 
 Address the findings in `docs/CODE_ANALYSIS.md`, preserve installed settings and notification history, and improve the live-session experience through small, independently reviewable changes.
 
-The smaller car, smoke trail, automatic screen advancement, GP phase correction and midnight-session detection are implemented in the working tree. Firmware compilation and host display tests pass. Physical CYD validation is still outstanding. All work listed below is planned unless explicitly identified as existing functionality.
+The smaller car, smoke trail, automatic screen advancement, startup title/credits intro, GP phase correction and midnight-session detection are implemented in the working tree. Firmware compilation and host display tests pass. The user reports working automatic animation/rotation, grey car colors and nonfunctional touch. The local car is now bright red with yellow detailing, and touch input is removed at their request; these changes await device confirmation. Completion evidence is recorded below; unchecked tasks may have local work completed while hardware acceptance remains pending.
 
 The recommended order is Phase 0 → Phase 1 → Phase 2 → Phase 3 → Phase 4 → Phase 5 → Phase 6 → Phase 7. Phase 6 is optional and can be omitted from a reliability release. Hardware checks occur throughout; Phase 7 consolidates release evidence rather than postponing validation until the end.
 
@@ -18,14 +18,20 @@ This document is an implementation roadmap. It does not authorize flashing, send
 
 ### Work
 
-- [ ] P0.1 – Record the working firmware version, resolved dependencies, application size, static RAM and hardware boot heap. Keep the existing animation changes separate from subsequent fixes in the review history.
-- [ ] P0.2 – Create deterministic fixtures for standard and sprint weekends, consecutive race weekends, a midnight session, no schedule, malformed schedule, season completion and older configuration formats. Use synthetic credentials and notification history.
-- [ ] P0.3 – Validate the current animation on a CYD: car size, smoke placement, colors, smoothness, screen advancement, touch interruption and normal rotation. Record the board, firmware build and observed limitations.
+- [x] P0.1 – Record the working firmware version, resolved dependencies, application size, static RAM and hardware boot heap. Keep the existing animation changes separate from subsequent fixes in the review history.
+- [x] P0.2 – Create deterministic fixtures for standard and sprint weekends, consecutive race weekends, a midnight session, no schedule, malformed schedule, season completion and older configuration formats. Use synthetic credentials and notification history.
+- [x] P0.3 – Validate the current animation on a CYD: car size, smoke placement, colors, smoothness, automatic screen advancement and normal rotation. Touch was removed following the later hardware report. Record the board, firmware build and observed limitations.
 - [ ] P0.4 – Document the migration contract: preserve `PROJECT_NAME`, `min_spiffs.csv`, existing Wi-Fi credentials, timezone, brightness, Telegram credentials and notification deduplication fields. Keep a known-good application image for recovery.
 
 ### Acceptance and Deliverable
 
 The project has a reproducible local baseline, fixture coverage for the important time boundaries, and a recorded hardware result for the existing animation. Compatibility expectations are explicit before configuration or threading changes begin. Deliver a baseline test record and fixtures; do not change the partition layout.
+
+### Progress and Evidence – 1 November 2026
+
+P0.1 has a passing local build, dependency graph, application/static RAM measurements and a separate saved startup patch in [Baseline](BASELINE.md). The user identifies the PCB as `ESP32-2432S028`, revision unknown. Their diagnostics screenshot records `v0.10.0-dev`, build label `Nov 1 2026 11:01:20`, on `app0`, with 173 KB free heap, a 120 KB minimum and a 108 KB largest free block at three minutes uptime. A later user-provided serial log records 181,048 bytes free heap immediately after setup. The log has no build timestamp or image hash; linking the running binary to the retained recovery image remains P0.4 work. P0.2 has synthetic inputs in `tests/fixtures/` and 17 passing sanitizer-backed phase/time cases; the fixture README explicitly identifies parser, migration and DST coverage still required in later phases.
+
+P0.3 records working automatic animation/rotation with limitations. The later report supersedes the earlier broad pass for touch: touch does not work and the user requests its removal. The silver-blue car still appears grey, so the current local asset uses bright red bodywork and yellow detailing. Touch code/build flags/manual advancement are removed; the intro and screens advance automatically. Physical appearance and dedicated session-boundary/redraw checks remain pending. P0.4 has a documented migration contract and a retained local application image with SHA-256, but that file is not yet matched to a hardware-proven known-good image. Phase 0 acceptance is therefore incomplete; subsequent parser work is independently reviewable and does not change storage or configuration formats.
 
 ---
 
@@ -35,8 +41,8 @@ The project has a reproducible local baseline, fixture coverage for the importan
 
 ### Work
 
-- [ ] P1.1 – Harden `lib/ImprovWiFi/src/ImprovWiFiLibrary.cpp`: enforce frame capacity before writing, validate minimum RPC length and nested credential lengths, reject oversized/truncated packets, and recover cleanly for the next valid packet. Retain the existing installer compatibility patches.
-- [ ] P1.2 – Define and implement local management access in `include/web_server.h` and `include/wifi_setup.h`. Recommended policy: public schedule viewing, authenticated settings/diagnostics/screenshots/Telegram actions/OTA, and per-device administrator credentials with a documented physical recovery path. Verify the installed web-server and ElegantOTA authentication capabilities before choosing their integration; do not invent a cryptographic protocol or ship shared default credentials.
+- [x] P1.1 – Harden `lib/ImprovWiFi/src/ImprovWiFiLibrary.cpp`: enforce frame capacity before writing, validate minimum RPC length and nested credential lengths, reject oversized/truncated packets, and recover cleanly for the next valid packet. Retain the existing installer compatibility patches.
+- [ ] P1.2 – Define and implement local management access in `include/web_server.h` and `include/wifi_setup.h`. Recommended policy: public schedule viewing, authenticated settings/diagnostics/screenshots/Telegram actions/OTA, and per-device administrator credentials with a documented physical recovery path. Physical recovery must not depend on touch input. Verify the installed web-server and ElegantOTA authentication capabilities before choosing their integration; do not invent a cryptographic protocol or ship shared default credentials.
 - [ ] P1.3 – Stop returning the Telegram token from `GET /api/config`. Return a configured flag, preserve the saved token when the replacement field is blank, and provide a distinct explicit clear action. Validate settings lengths/ranges, reject oversized input, and add request-origin and CSRF protection appropriate to the selected authentication mechanism. Keep secrets out of logs, diagnostics and screenshots used for documentation.
 - [ ] P1.4 – Replace `setInsecure()` with maintained certificate trust for device HTTPS requests. Define behavior when the clock is unconfirmed: use the existing cached schedule and defer requests whose certificates cannot be validated; never silently disable verification. Include a certificate update strategy and secure first-time provisioning/recovery flow, with any setup secret shown locally rather than shared across devices.
 
@@ -45,6 +51,12 @@ The project has a reproducible local baseline, fixture coverage for the importan
 Malformed serial frames pass sanitizer-backed tests without memory errors, and back-to-back valid installer requests still work. Unauthenticated management and update requests are denied, secret reads are removed, and invalid cross-origin state-changing requests are rejected. Existing devices have a tested way to establish administrator access without losing settings or being locked out.
 
 On hardware, verify initial setup, Wi-Fi changes, authenticated web OTA, mDNS/IP access, valid HTTPS, an untrusted certificate and unavailable NTP. Document that HTTP authentication on a trusted LAN does not itself provide encrypted browser transport. Deliver parser hardening separately from management-access and certificate-trust changes so each can be reviewed and diagnosed independently.
+
+### Progress and Evidence – 1 November 2026
+
+P1.1 source hardening and automated acceptance pass: `python3 tests/improv/run_tests.py` compiles the production library with fatal AddressSanitizer/UndefinedBehaviorSanitizer checks. It exercises all outer payload length values, exact frame capacity, 65,536 nested credential-length combinations, invalid checksums, truncated frames, one-second expiry, recovery, timer rollover and consecutive installer replies. Both installer compatibility patches remain intact. See `tests/improv/README.md` for limits and coverage.
+
+The hardened firmware builds at 1,430,393 application bytes, 20 bytes above the retained baseline, with unchanged static RAM usage of 55,092 bytes. The display/startup regressions and 17 baseline phase/time cases also pass. Actual Web Serial provisioning and Wi-Fi changes still need CYD checks; P1.1 completion records source and automated acceptance, not Phase 1 hardware qualification. P1.2–P1.4 and overall Phase 1 acceptance remain open.
 
 ---
 
@@ -105,22 +117,28 @@ Run long-duration hardware checks with repeated failures and reconnects. Verify 
 
 ---
 
-## Phase 5 – Align Touch, Browser Behavior and Maintenance Tools
+## Phase 5 – Simplify Input, Align Browser Behavior and Maintain Tools
 
 **Priority:** medium. **Effort:** medium. **Dependency:** Phase 3 for state semantics and Phase 4 for responsive input; portable tooling cleanup can proceed earlier.
 
 ### Work
 
-- [ ] P5.1 – Advance only on a debounced touch press edge, with release required before the next advance. Calibrate the physical panel and verify deliberate taps, held fingers, drag/noise and taps during animation.
+- [x] P5.1 – Remove nonfunctional touch input at the user's request, replacing the original touch calibration/debounce task. Remove initialization, polling, manual advancement, skip prompts and touch build flags; retain automatic intro completion and screen rotation.
 - [ ] P5.2 – Publish a schedule generation/ownership marker and nominal session live status through the device API. Refresh browser schedule data when that marker changes or on a bounded poll. Rebuild active-session row/card states at boundaries, and recover from connection loss without requiring a page reload.
 - [ ] P5.3 – Keep historical winners and full browser standings fetched directly from Jolpica. Refresh them on a sensible cadence or relevant round change, with bounded retries and visible stale/error states. Avoid turning one browser refresh into extra device HTTPS requests.
 - [ ] P5.4 – Make `tools/generate_f1_car.py` resolve paths from its own location and document the optional Pillow dependency. Reconcile `README.md`, `CLAUDE.md`, `FUNCTIONAL_SPEC.md` and `AGENTS.md` with implemented behavior. Pin validated release dependencies and the shared workflow to reviewed versions/commits, and document how those pins are updated.
 
 ### Acceptance and Deliverable
 
-One physical press advances one screen. An already-open browser follows session and race transitions automatically, including during a GP, after reconnect and at season completion. Settings remain usable with the Phase 1 secret-preservation behavior.
+The intro and display rotation advance automatically, with no touch input or skip prompts. An already-open browser follows session and race transitions automatically, including during a GP, after reconnect and at season completion. Settings remain usable with the Phase 1 secret-preservation behavior.
 
-The asset generator runs from a different checkout path, normal firmware builds do not require Pillow, and release documentation distinguishes implemented behavior from planned work. Validate a build with the chosen pins and record the resolved dependency set. Deliver touch, browser consistency and maintenance cleanup separately.
+The asset generator runs from a different checkout path, normal firmware builds do not require Pillow, and release documentation distinguishes implemented behavior from planned work. Validate a build with the chosen pins and record the resolved dependency set. Deliver touch removal, browser consistency and maintenance cleanup separately.
+
+### Progress and Evidence – 1 November 2026
+
+P5.1 is implemented following the user's explicit request to remove touch. Production code and build flags no longer enable it, and host checks cover automatic startup completion, normal rotation and phase cancellation. The local build passes at 1,428,693 application bytes and 55,068 static RAM bytes. TFT_eSPI emits its expected warning that touch functions are unavailable. Device confirmation remains part of hardware qualification.
+
+The portable-generator portion of P5.4 is implemented while brightening the car: paths resolve from `__file__` and the README documents optional Pillow use. A temporary checkout-path run reproduces the header and previews. Documentation reconciliation and dependency/workflow pinning remain unfinished, so P5.4 stays open.
 
 ---
 
@@ -132,13 +150,13 @@ The asset generator runs from a different checkout path, normal firmware builds 
 
 Implement the enable/disable preference first, with the existing 4.2-second effect as the default. Disabled mode should show a small static car and use normal screen rotation. Add a bounded speed preference next; define its value as the total animation duration, including any later launch/exit effects, so screen timing remains predictable.
 
-Try a short stationary burnout, approximately 300–500 ms, within that total duration. The car pauses while smoke grows, then accelerates across the screen. Keep touch interruption immediate and avoid a second animation timer that can advance the screen twice.
+Try a short stationary burnout, approximately 300–500 ms, within that total duration. The car pauses while smoke grows, then accelerates across the screen. Keep phase changes immediate and avoid a second animation timer that can advance the screen twice.
 
 Treat the checkered-flag wipe as a separate opt-in experiment after the burnout has been reviewed on the panel. Keep it brief and limited to a transition region; retain the simple car exit if the wipe reduces readability or smoothness.
 
 ### Acceptance and Deliverable
 
-Preferences persist safely, older configurations receive compatible defaults, and invalid duration values are rejected. Each selected effect completes once, advances once, cancels on touch/phase change, and survives millisecond rollover. Preview and hardware checks confirm that the car, smoke and text remain clear at every supported speed without increasing frame-buffer allocation.
+Preferences persist safely, older configurations receive compatible defaults, and invalid duration values are rejected. Each selected effect completes once, advances once, cancels on phase change, and survives millisecond rollover. Preview and hardware checks confirm that the car, smoke and text remain clear at every supported speed without increasing frame-buffer allocation.
 
 Deliver preference controls, burnout and any retained flag wipe as separate changes. Each visual addition can be omitted without delaying the reliability release.
 
@@ -152,7 +170,7 @@ Deliver preference controls, burnout and any retained flag wipe as separate chan
 
 - [ ] P7.1 – Run the final firmware build, host sanitizer regressions, parser malformed-input tests, schedule/state fixtures, persistence failure tests and browser checks. Record application size, static RAM, boot/minimum heap, largest free block and observed frame timing against Phase 0.
 - [ ] P7.2 – Validate fresh provisioning and upgrade from a representative existing firmware/configuration. Verify Wi-Fi, administrator setup, Telegram settings, saved notification history, timezone, brightness and cached schedule survive the intended update path. Exercise administrator recovery and interrupted-write recovery without changing partitions.
-- [ ] P7.3 – Perform hardware stress and soak checks covering slow HTTPS, certificate rejection, unavailable NTP, Wi-Fi reconnect, concurrent screenshot/download requests, touch, OTA from both application slots and a session/race boundary. Use synthetic timelines where waiting for a real weekend is impractical; distinguish simulated time from live-service validation.
+- [ ] P7.3 – Perform hardware stress and soak checks covering slow HTTPS, certificate rejection, unavailable NTP, Wi-Fi reconnect, concurrent screenshot/download requests, automatic rotation, OTA from both application slots and a session/race boundary. Use synthetic timelines where waiting for a real weekend is impractical; distinguish simulated time from live-service validation.
 - [ ] P7.4 – Update `CHANGELOG.md`, user setup/recovery instructions and `docs/WEB_INSTALLER.md` with evidence and any limitations. Build the release through the established CI/tag flow only when publishing is authorized. Retain the known-good image and verify the rollback path before release.
 
 ### Acceptance and Deliverable
@@ -165,7 +183,7 @@ An older firmware image may not understand new configuration fields or authentic
 
 ## Suggested Release Boundaries
 
-Use an early hardening milestone for Phase 1 once its own upgrade/recovery and hardware checks pass. Keep the combined ownership, persistence and data corrections in a reliability milestone spanning Phases 2–3. Follow with responsiveness and browser/touch improvements from Phases 4–5. Treat Phase 6 as an optional visual milestone.
+Use an early hardening milestone for Phase 1 once its own upgrade/recovery and hardware checks pass. Keep the combined ownership, persistence and data corrections in a reliability milestone spanning Phases 2–3. Follow with responsiveness and browser improvements and input simplification from Phases 4–5. Treat Phase 6 as an optional visual milestone.
 
 These are scope boundaries, not promised version numbers or dates. Apply the relevant Phase 7 checks to every published milestone. A large architectural change should not delay an independently validated parser fix.
 
@@ -173,6 +191,6 @@ These are scope boundaries, not promised version numbers or dates. Apply the rel
 
 ## Finding Coverage and Completion Tracking
 
-The serial parser, management access and HTTPS trust findings map to Phase 1. Screenshot lifetime/shared state and persistence map to Phase 2. Schedule validation, missing/expired data and fractional points map to Phase 3. Blocking runtime work maps to Phase 4. Held touch, stale browser state and tooling/documentation drift map to Phase 5. Burnout, flag wipe and animation preferences map to Phase 6.
+The serial parser, management access and HTTPS trust findings map to Phase 1. Screenshot lifetime/shared state and persistence map to Phase 2. Schedule validation, missing/expired data and fractional points map to Phase 3. Blocking runtime work maps to Phase 4. Touch removal, stale browser state and tooling/documentation drift map to Phase 5. Burnout, flag wipe and animation preferences map to Phase 6.
 
 For each task ID, record the implementation change, automated result, hardware evidence where applicable and any remaining limitation. Update `docs/CODE_ANALYSIS.md` only when a finding is actually resolved; a planned task or passing compile is not resolution evidence. Keep all checkboxes open until their acceptance conditions are met.

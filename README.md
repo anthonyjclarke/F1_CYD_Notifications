@@ -54,7 +54,7 @@ it **erases WiFi**; the LittleFS settings survive it.
 
 - Board: ESP32-2432S028R (2.8" ILI9341 touch TFT)
 - Display: 320x240 landscape
-- Touch: TFT_eSPI touch controller
+- Touch input: unused; screen advancement is automatic
 - Backlight: PWM on `PIN_BL`
 - RGB LED: active-low status LED
 - LDR: optional auto-brightness input
@@ -80,6 +80,8 @@ Project configuration: [platformio.ini](./platformio.ini)
 ```bash
 pio run
 ```
+
+The checked-in car asset is used directly by normal builds. To edit its palette or geometry, install the optional Python dependency with `python3 -m pip install Pillow`, then run `python3 tools/generate_f1_car.py`. It regenerates `include/f1_race_car.h` and the two previews under `tools/`; output paths resolve from the script's location. Run `python3 tools/preview_race_animation.py` to check the rendered animation strip afterwards.
 
 To try the installer page against your own build, after `pio run`:
 
@@ -183,7 +185,7 @@ Priority 3 — IDLE
 | `STATE_POST_RACE_CONSTRUCTORS` | Constructor championship standings (top `STANDINGS_TOP_N`) |
 | `STATE_POST_RACE_NEXT_RACE` | Countdown to next race (same as IDLE view) |
 
-Touch input manually advances to the next state in the active phase.
+Screens advance automatically using the active phase's rotation interval or animation completion. Touch input is unused.
 
 ## Functional Operation
 
@@ -198,14 +200,13 @@ Touch input manually advances to the next state in the active phase.
 7. Connect Wi-Fi
 8. Sync time
 9. Fetch schedule (fallback to cache)
-10. Init Telegram (if enabled)
+10. Report Telegram enablement (stateless HTTPS sends)
 11. Start web server + OTA
-12. Init touch and enter main loop
+12. Clear the status LED and play a 4.2-second car-and-smoke intro with the project title, firmware version, creator and data credits, then enter normal display rotation automatically. It runs after boot data loading, while serial, time maintenance and OTA continue to be serviced.
 
 ### Main loop periodic tasks
 
 - `events()` for ezTime maintenance
-- Touch polling for manual screen advance
 - Display render/update state machine
 - Notifications check every **60s**
 - Post-race results polling every **30m** (active window only)

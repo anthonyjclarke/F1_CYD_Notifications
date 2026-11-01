@@ -24,9 +24,13 @@ On boot, the firmware performs this sequence:
 8. Connect Wi-Fi via WiFiManager captive portal (`F1-Display`, timeout from `WIFI_TIMEOUT_SEC`). Reboots on failure.
 9. Sync NTP/timezone (`initTime`).
 10. Fetch F1 schedule from network; fallback to cached schedule from `/races.json`.
-11. Initialize Telegram client if enabled.
+11. Report Telegram enablement (sends use stateless HTTPS; no client initialization).
 12. Start Async web server + ElegantOTA.
-13. Initialize touch input, clear LED, trigger first display render.
+13. Clear the status LED and show the title and credits intro after all boot data fetches: `F1 CYD Notifications` and firmware version above the existing car-and-smoke strip; creator Anthony Clarke and data sources sportstimes / Jolpica below it. Play one `ON_NOW_ANIMATION_MS` pass (4.2 seconds) before entering the normal display phase automatically.
+
+The intro renders cooperatively in the main loop using the existing animation cadence and scanline buffer. Serial Improv, time maintenance, screenshots and OTA continue to be serviced; synchronous runtime network jobs wait until the intro ends. Normal rotation starts with a full redraw and a fresh interval. A live session then receives its own complete animation pass. The existing Wi-Fi/IP splash and boot status messages remain before the intro.
+
+Improv serial provisioning uses a fixed 128-byte receive buffer and accepts RPC payloads of 2–118 bytes. Nested Wi-Fi settings require a 1–32-byte SSID and 0–64-byte password, exact lengths and no embedded NULs. Invalid lengths/checksums are rejected before dispatch. A partial frame expires after a one-second gap between serviced bytes; later requests can start a fresh frame. Existing installer newline and consecutive-reply patches remain active. Wi-Fi connection attempts and scans are still synchronous.
 
 ### 2.2 Data Sources and Race Model
 - Schedule source: `https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/2026.json`
@@ -65,8 +69,9 @@ Rotation behavior:
 - Post-race states rotate every 10s.
 - Countdown digits refresh every 1s with partial redraw to reduce flicker.
 - During active F1 sessions (FP1, FP2, FP3, Qualifying, Sprint Qualifying, Sprint, Race), countdown automatically switches to the "On Now" display. A 70 × 28 car accelerates left to right with trailing smoke, then advances to event details after `ON_NOW_ANIMATION_MS` (4.2 seconds). It repeats on the next live-countdown visit. Frames are serviced by the main loop at up to 25 fps, without animation delays or heap allocation; synchronous network jobs can still pause rendering.
-- Running-session detection covers sessions crossing local midnight. Touch and phase changes cancel an in-progress animation; redraws preserve its elapsed time.
-- Touch press manually advances to next state in current phase.
+- Startup and live-session animation share the same car asset, with bright red bodywork, yellow detailing and contrasting wheel/helmet details for visibility on black.
+- Running-session detection covers sessions crossing local midnight. Phase changes cancel an in-progress animation; redraws preserve its elapsed time.
+- Screen advancement is automatic. Touch input and manual advancement have been removed at the user's request.
 - If previous-race results are available during race week, race-week rotation includes winner, driver standings, and constructor standings screens after the standard countdown/event/schedule screens.
 
 ### 2.4 Brightness Control
@@ -163,7 +168,7 @@ Schedule tab, 2026 season panel:
 ### 3.1 Hardware/Platform
 - Target board: ESP32 dev profile for CYD ESP32-2432S028R.
 - Display: ILI9341 320x240 landscape.
-- Touch: TFT_eSPI touch interface using configured calibration.
+- Touch input is unused; touch initialization, polling, calibration and build flags are removed.
 - LED: onboard RGB, active-low.
 - Storage: LittleFS (`min_spiffs.csv` partition).
 

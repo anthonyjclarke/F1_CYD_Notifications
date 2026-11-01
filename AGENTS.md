@@ -16,17 +16,19 @@ Build with `pio run -e cyd`. If `pio` is absent from `PATH`, use the installed P
 
 Run the deterministic display regression checks with `python3 tests/host/run_tests.py`. These require Python 3 and a C++11 compiler with AddressSanitizer and UndefinedBehaviorSanitizer. The runner stages unchanged production display/time headers beside hardware and network stubs in a temporary directory. It does not test ESP32 drivers, live APIs, actual font rendering, Wi-Fi, OTA or physical touch.
 
+Run parser regressions with `python3 tests/improv/run_tests.py`. These compile the production vendored Improv source with serial/Wi-Fi stubs and fatal sanitizer checks. See `tests/improv/README.md` for malformed-input, recovery and installer reply coverage; actual Web Serial and provisioning still require hardware checks. Synthetic schedule/configuration inputs and their current coverage limits are documented in `tests/fixtures/README.md`.
+
 Run `python3 tools/preview_race_animation.py` for a browser preview in the system temporary directory. Its animation strip uses actual host-rendered pixels; surrounding browser text only approximates the TFT layout. The preview also creates a contact sheet for visual inspection.
 
-For display changes, build firmware, run the relevant host checks, and describe remaining physical checks. Check animation smoothness, colors, text placement, touch interruption, session boundaries and normal rotation on the CYD. Do not claim hardware validation from a successful compile or host framebuffer test. Uploads, release publishing and erases require task authorization; a local build alone is not an upload request.
+For display changes, build firmware, run the relevant host checks, and describe remaining physical checks. Check animation smoothness, colors, text placement, session boundaries and normal rotation on the CYD. Touch input was removed at the user's request; do not reintroduce it for skip, advance or recovery flows. Do not claim hardware validation from a successful compile or host framebuffer test. Uploads, release publishing and erases require task authorization; a local build alone is not an upload request.
 
 ---
 
 ## Code Map
 
-`src/main.cpp` owns setup and loop orchestration, touch, LEDs, refresh timers, Wi-Fi recovery and results polling. `src/network/improv_setup.cpp` integrates the vendored Improv serial protocol with WiFiManager.
+`src/main.cpp` owns setup and loop orchestration, LEDs, refresh timers, Wi-Fi recovery and results polling. `src/network/improv_setup.cpp` integrates the vendored Improv serial protocol with WiFiManager.
 
-`include/display_states.h` owns phase selection, session targeting, automatic rotation and manual advancement. `include/display_renderer.h` owns the TFT instance, layouts, countdown partial updates and brightness. `include/race_animation.h` owns the live-session car and smoke animation.
+`include/display_states.h` owns phase selection, session targeting and automatic rotation. `include/display_renderer.h` owns the TFT instance, layouts, countdown partial updates and brightness. `include/race_animation.h` owns the live-session car and smoke animation.
 
 `include/f1_data.h` parses and fetches schedule/results data. `include/time_utils.h` owns UTC time, timezone conversion, countdowns and NTP fallback. `include/timezone_ntp_options.h` supplies the local POSIX timezone rules.
 
@@ -34,7 +36,7 @@ For display changes, build firmware, run the relevant host checks, and describe 
 
 `include/web_server.h` contains both HTTP handlers and the complete embedded HTML/CSS/JavaScript UI. Edit its inline About content there. `archive/web_about.h` and `archive/track_images.h` are unused historical scaffolding.
 
-`include/screenshot_capture.h` queues and executes SD/RAM screenshots. `include/f1_logo.h` and `include/f1_race_car.h` are RGB565 assets in flash. `tools/generate_f1_car.py` is the historical Pillow generator; its output paths currently need repair before use on another machine.
+`include/screenshot_capture.h` queues and executes SD/RAM screenshots. `include/f1_logo.h` and `include/f1_race_car.h` are RGB565 assets in flash. `tools/generate_f1_car.py` regenerates the car header and previews using optional Pillow, resolving paths from its own location. Normal firmware builds use the checked-in asset and do not require Pillow.
 
 `tools/merge_bin.py` creates flash metadata and a merged image after builds. `.github/workflows/firmware.yml` delegates builds/releases to the shared installer workflow. Treat `.pio/` and `_site/` as generated output, not firmware source.
 
@@ -44,13 +46,13 @@ Most modules define functions and static storage in headers included by `src/mai
 
 ## Hardware and Rendering
 
-The ILI9341 display is 320 × 240 in landscape, with rotation `1`. TFT and XPT2046 touch SPI pins are build flags in `platformio.ini`; other pins are in `include/config.h`. Backlight is GPIO `21`, RGB LEDs are active LOW on `4`, `16`, `17`, and the LDR uses `34`. SD uses a separate SPI instance with CS `5`, MOSI `23`, MISO `19`, SCK `18`. The optional screenshot button is GPIO `27` and disabled by default.
+The ILI9341 display is 320 × 240 in landscape, with rotation `1`. TFT SPI pins are build flags in `platformio.ini`; other pins are in `include/config.h`. Touch hardware is unused. Backlight is GPIO `21`, RGB LEDs are active LOW on `4`, `16`, `17`, and the LDR uses `34`. SD uses a separate SPI instance with CS `5`, MOSI `23`, MISO `19`, SCK `18`. The optional screenshot button is GPIO `27` and disabled by default.
 
 Keep TFT operations in the main loop/setup context. Async HTTP handlers should queue display work. Avoid repeated full-screen erases for changing digits or animation frames. State/phase transitions must clear `displayPartialUpdate` so the next renderer receives a full redraw.
 
 The logo belongs on a white card. The car asset has a black background; do not rely on the ESP32 SPI transparent-image overload. Save and restore TFT byte-swap state when rendering native RGB565 buffers.
 
-The live countdown displays a 70 × 28 car moving left to right with trailing gray smoke. `ON_NOW_ANIMATION_MS` controls its full pass (`4200` ms); `ON_NOW_FRAME_MS` controls frame cadence (`40` ms). It composes a 320 × 56 strip with one 640-byte scanline buffer, without allocating a sprite or delaying the loop. Redraws do not restart it. Completion advances once to the next state; touch or a phase change cancels it. Regular countdowns keep their existing one-second updates and standard screen rotation.
+The live countdown displays a 70 × 28 red car moving left to right with trailing gray smoke. `ON_NOW_ANIMATION_MS` controls its full pass (`4200` ms); `ON_NOW_FRAME_MS` controls frame cadence (`40` ms). It composes a 320 × 56 strip with one 640-byte scanline buffer, without allocating a sprite or delaying the loop. Redraws do not restart it. Completion advances once to the next state; a phase change cancels it. Regular countdowns keep their existing one-second updates and standard screen rotation.
 
 ---
 
