@@ -12,6 +12,13 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def firmware_version():
+    for line in (ROOT / "include/config.h").read_text().splitlines():
+        if line.startswith("#define FIRMWARE_VERSION "):
+            return line.split('"')[1]
+    raise ValueError("FIRMWARE_VERSION missing from include/config.h")
+
+
 def chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
@@ -55,7 +62,7 @@ def main():
     samples = [frames[i] for i in (25, 50, 65, 80)]
     (output / "contact-sheet.png").write_bytes(png([b"".join(samples)], 320, 56 * len(samples)))
     (output / "index.html").write_text('''<!doctype html>
-<html lang="en"><meta charset="utf-8"><title>F1 live-session animation preview</title>
+<html lang="en"><meta charset="utf-8"><title>F1 startup and live-session animation preview</title>
 <style>
 body{background:#202124;color:#eee;font:16px system-ui;margin:40px auto;max-width:680px}
 .screen{position:relative;width:320px;height:240px;background:black;margin:24px 0;overflow:hidden}
@@ -65,25 +72,43 @@ body{background:#202124;color:#eee;font:16px system-ui;margin:40px auto;max-widt
 img{position:absolute;top:94px;left:0;width:320px;height:56px;image-rendering:pixelated}
 .on{position:absolute;top:153px;width:100%;text-align:center;color:red;font:bold 48px monospace}
 .now{position:absolute;top:201px;width:100%;text-align:center;font:17px Arial}
+.intro{text-align:center;font:17px Arial;color:#ccc}
+.intro .bar{height:4px;background:#f80000}
+.intro .title{position:absolute;top:16px;width:100%;font:bold 23px Arial;color:white}
+.intro .subtitle{position:absolute;top:44px;width:100%}
+.intro .version{position:absolute;top:68px;width:100%}
+.intro .credit{position:absolute;top:164px;width:100%}
+.intro .data{position:absolute;top:186px;width:100%}
 button{padding:8px 16px;cursor:pointer}p{line-height:1.5;color:#ccc}
 </style>
-<h1>Live-session car animation</h1>
+<h1>Startup and live-session car animation</h1>
 <p>The moving strip uses pixels exported from the firmware renderer. Text uses browser fonts;
 check the physical TFT for final typography, colors and smoothness.</p>
-<div class="screen" id="screen"></div><button id="replay">Replay</button>
+<h2>Startup title and credits</h2>
+<div class="screen intro" id="intro"></div>
+<p>Plays once after boot data loading, then enters the normal display rotation automatically.</p>
+<h2>Live session</h2>
+<div class="screen" id="screen"></div><button id="replay">Replay both</button>
 <p>One 4.2-second pass, then event details. The firmware repeats the animation on the next
 live-countdown visit. Timing and state transitions are covered by the host tests.</p>
 <script>
 let timer;
-function play(){clearTimeout(timer);document.getElementById('screen').innerHTML=
+function play(){clearTimeout(timer);document.getElementById('intro').innerHTML=
+'<div class="bar"></div><div class="title">F1 CYD Notifications</div>'+
+'<div class="subtitle">Race schedule &amp; results</div><div class="version">v__VERSION__</div>'+
+'<img alt="Car and smoke" src="animation.png?intro='+Date.now()+'">'+
+'<div class="credit">Created by Anthony Clarke</div><div class="data">Data: sportstimes / Jolpica</div>';
+document.getElementById('screen').innerHTML=
 '<div class="header">SESSION ON NOW</div><div class="name">Test Grand Prix</div>'+
 '<div class="location">Test circuit</div><img alt="Car and smoke" src="animation.png?'+Date.now()+'">'+
 '<div class="on">ON</div><div class="now">NOW!</div>';
-timer=setTimeout(()=>document.getElementById('screen').innerHTML=
+timer=setTimeout(()=>{document.getElementById('intro').innerHTML=
+'<div class="header">NORMAL DISPLAY</div><div class="name">Race schedule &amp; results</div>';
+document.getElementById('screen').innerHTML=
 '<div class="header">RACE DETAILS</div><div class="name">Test Grand Prix</div>'+
-'<div class="location">Next screen</div>',4200)}
+'<div class="location">Next screen</div>'},4200)}
 document.getElementById('replay').onclick=play;play();
-</script></html>''', encoding="utf-8")
+</script></html>'''.replace("__VERSION__", firmware_version()), encoding="utf-8")
     print(f"Preview: {output / 'index.html'}")
 
 

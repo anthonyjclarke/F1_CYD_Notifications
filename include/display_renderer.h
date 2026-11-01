@@ -62,6 +62,25 @@ void drawSplashScreen() {
     tft.drawString(verBuf, SCREEN_WIDTH / 2, 220);
 }
 
+// --- Startup title and credits (animation occupies y=94..149) ---
+
+void drawStartupScreen() {
+    tft.fillScreen(COLOR_BG);
+    tft.fillRect(0, 0, SCREEN_WIDTH, 4, COLOR_F1_RED);
+    tft.setTextDatum(MC_DATUM);
+    tft.setFreeFont(&FreeSansBold12pt7b);
+    tft.setTextColor(COLOR_TEXT);
+    tft.drawString(PROJECT_DISPLAY_NAME, SCREEN_WIDTH / 2, 30);
+
+    tft.setFreeFont(&FreeSans9pt7b);
+    tft.setTextColor(COLOR_SESSION_TEXT);
+    tft.drawString("Race schedule & results", SCREEN_WIDTH / 2, 54);
+    tft.drawString("v" FIRMWARE_VERSION, SCREEN_WIDTH / 2, 78);
+
+    tft.drawString("Created by " PROJECT_AUTHOR, SCREEN_WIDTH / 2, 174);
+    tft.drawString("Data: sportstimes / Jolpica", SCREEN_WIDTH / 2, 196);
+}
+
 // --- Schedule Table ---
 
 void drawScheduleTable(RaceData& race) {

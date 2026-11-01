@@ -38,27 +38,6 @@ unsigned long lastTimeSave        = 0;
 bool resultsPollActive            = false;
 bool bootUsedFallbackTime         = false;  // NTP failed in setup(); re-parse once it syncs
 
-// --- Touch ---
-bool touchEnabled = false;
-
-void initTouch() {
-    // Touch is handled by TFT_eSPI via the TOUCH_CS pin
-    // Calibration values for CYD 320x240 landscape
-    uint16_t calData[5] = {300, 3600, 300, 3600, 7};  // Approximate, tune later
-    tft.setTouch(calData);
-    touchEnabled = true;
-    DBG_INFO("[Main] Touch initialized");
-}
-
-void checkTouch() {
-    if (!touchEnabled) return;
-    uint16_t x, y;
-    if (tft.getTouch(&x, &y)) {
-        DBG_VERBOSE("[Main] Touch at (%d, %d)", x, y);
-        manualAdvanceDisplay(getCurrentRace());
-    }
-}
-
 // --- RGB LED ---
 void initLED() {
     pinMode(PIN_LED_R, OUTPUT);
@@ -328,19 +307,12 @@ void setup() {
     DBG_INFO("[Main] 11/12 Starting web server");
     setupWebServer(appConfig);
 
-    // 12. Init touch
-    DBG_INFO("[Main] 12/12 Initializing touch");
-    initTouch();
-
-    // Ready
+    // 12. Play the title/credits intro after all blocking boot fetches.
     setLED(false, false, false);  // LED off
-    requestRedraw();
-#if SCREENSHOT_STARTUP_CAPTURES
-    updateDisplay(getCurrentRace());  // Ensure current UI frame is rendered before capture
-    captureScreenshotNow("boot_ready");
-#endif
+    DBG_INFO("[Main] 12/12 Starting title and credits animation");
+    startStartupDisplay();
 
-    DBG_INFO("[Main] 12/12 Setup complete");
+    DBG_INFO("[Main] Setup complete");
     DBG_INFO("[Main] Free heap: %u bytes", ESP.getFreeHeap());
     DBG_INFO("[Main] IP: %s", WiFi.localIP().toString().c_str());
 }
@@ -355,15 +327,28 @@ void loop() {
     // ezTime maintenance (NTP re-sync)
     events();
 
-    // Touch input
-    checkTouch();
-
     // Display update (handles state machine + rendering)
     updateDisplay(getCurrentRace());
+
+#if SCREENSHOT_STARTUP_CAPTURES
+    static bool bootReadyCaptured = false;
+    if (!startupDisplayActive && !bootReadyCaptured) {
+        captureScreenshotNow("boot_ready");
+        bootReadyCaptured = true;
+    }
+#endif
 
     // Screenshot triggers and queued capture execution
     pollScreenshotButton();
     handleScreenshotRequests();
+
+    // Keep servicing serial, time, screenshots and OTA during the intro.
+    // Defer synchronous runtime network jobs until its pass has finished.
+    if (startupDisplayActive) {
+        ElegantOTA.loop();
+        yield();
+        return;
+    }
 
     // Periodic tasks (all non-blocking, millis-based)
 

@@ -1,0 +1,164 @@
+[
+    {
+        "id": "outside-countdown-week",
+        "schedule": "schedules/standard.json",
+        "at": "2026-03-05T23:59:59Z",
+        "utc_offset_seconds": 0,
+        "current_index": 0,
+        "expected_phase": "STATE_IDLE"
+    },
+    {
+        "id": "first-countdown-day",
+        "schedule": "schedules/standard.json",
+        "at": "2026-03-06T00:00:00Z",
+        "utc_offset_seconds": 0,
+        "current_index": 0,
+        "expected_phase": "STATE_RACE_WEEK_COUNTDOWN"
+    },
+    {
+        "id": "fp1-start",
+        "schedule": "schedules/standard.json",
+        "at": "2026-03-13T10:00:00Z",
+        "utc_offset_seconds": 0,
+        "current_index": 0,
+        "expected_phase": "STATE_RACE_WEEK_COUNTDOWN",
+        "target": "2026-03-13T10:00:00Z",
+        "live": true
+    },
+    {
+        "id": "fp1-end",
+        "schedule": "schedules/standard.json",
+        "at": "2026-03-13T11:00:00Z",
+        "utc_offset_seconds": 0,
+        "current_index": 0,
+        "expected_phase": "STATE_RACE_WEEK_COUNTDOWN",
+        "target": "2026-03-13T14:00:00Z",
+        "live": false
+    },
+    {
+        "id": "gp-before-start",
+        "schedule": "schedules/standard.json",
+        "at": "2026-03-15T13:59:59Z",
+        "utc_offset_seconds": 0,
+        "current_index": 0,
+        "expected_phase": "STATE_RACE_WEEK_COUNTDOWN",
+        "target": "2026-03-15T14:00:00Z",
+        "live": false
+    },
+    {
+        "id": "gp-start",
+        "schedule": "schedules/standard.json",
+        "at": "2026-03-15T14:00:00Z",
+        "utc_offset_seconds": 0,
+        "current_index": 0,
+        "expected_phase": "STATE_RACE_WEEK_COUNTDOWN",
+        "target": "2026-03-15T14:00:00Z",
+        "live": true
+    },
+    {
+        "id": "gp-before-end",
+        "schedule": "schedules/standard.json",
+        "at": "2026-03-15T15:59:59Z",
+        "utc_offset_seconds": 0,
+        "current_index": 0,
+        "expected_phase": "STATE_RACE_WEEK_COUNTDOWN",
+        "target": "2026-03-15T14:00:00Z",
+        "live": true
+    },
+    {
+        "id": "gp-end",
+        "schedule": "schedules/standard.json",
+        "at": "2026-03-15T16:00:00Z",
+        "utc_offset_seconds": 0,
+        "current_index": 0,
+        "expected_phase": "STATE_POST_RACE_WINNER"
+    },
+    {
+        "id": "post-race-before-expiry",
+        "schedule": "schedules/standard.json",
+        "at": "2026-03-18T13:59:59Z",
+        "utc_offset_seconds": 0,
+        "current_index": 0,
+        "expected_phase": "STATE_POST_RACE_WINNER"
+    },
+    {
+        "id": "sprint-qualifying-start",
+        "schedule": "schedules/sprint.json",
+        "at": "2026-03-20T14:00:00Z",
+        "utc_offset_seconds": 0,
+        "current_index": 0,
+        "expected_phase": "STATE_RACE_WEEK_COUNTDOWN",
+        "target": "2026-03-20T14:00:00Z",
+        "live": true
+    },
+    {
+        "id": "sprint-start",
+        "schedule": "schedules/sprint.json",
+        "at": "2026-03-21T10:00:00Z",
+        "utc_offset_seconds": 0,
+        "current_index": 0,
+        "expected_phase": "STATE_RACE_WEEK_COUNTDOWN",
+        "target": "2026-03-21T10:00:00Z",
+        "live": true
+    },
+    {
+        "id": "sprint-end",
+        "schedule": "schedules/sprint.json",
+        "at": "2026-03-21T11:30:00Z",
+        "utc_offset_seconds": 0,
+        "current_index": 0,
+        "expected_phase": "STATE_RACE_WEEK_COUNTDOWN",
+        "target": "2026-03-21T14:00:00Z",
+        "live": false
+    },
+    {
+        "id": "consecutive-before-gp-end",
+        "schedule": "schedules/consecutive.json",
+        "at": "2026-03-15T15:59:59Z",
+        "utc_offset_seconds": 0,
+        "current_index": 0,
+        "expected_phase": "STATE_RACE_WEEK_COUNTDOWN",
+        "target": "2026-03-15T14:00:00Z",
+        "live": true,
+        "expected_parser_round": 1
+    },
+    {
+        "id": "consecutive-after-gp-end",
+        "schedule": "schedules/consecutive.json",
+        "at": "2026-03-15T16:00:00Z",
+        "utc_offset_seconds": 0,
+        "current_index": 1,
+        "expected_phase": "STATE_RACE_WEEK_COUNTDOWN",
+        "expected_parser_round": 2
+    },
+    {
+        "id": "midnight-gp-live",
+        "schedule": "schedules/midnight.json",
+        "at": "2026-10-31T13:30:00Z",
+        "utc_offset_seconds": 39600,
+        "current_index": 0,
+        "expected_phase": "STATE_RACE_WEEK_COUNTDOWN",
+        "target": "2026-10-31T12:30:00Z",
+        "live": true
+    },
+    {
+        "id": "no-schedule-known-finding",
+        "schedule": "schedules/no_schedule.json",
+        "at": "2026-03-15T14:00:00Z",
+        "utc_offset_seconds": 0,
+        "current_index": 0,
+        "expected_phase": "STATE_RACE_WEEK_COUNTDOWN",
+        "known_finding": "Zero-valued race currently appears as race week",
+        "intended_phase": "STATE_NO_SCHEDULE"
+    },
+    {
+        "id": "season-expiry-known-finding",
+        "schedule": "schedules/season_complete.json",
+        "at": "2026-03-18T14:00:00Z",
+        "utc_offset_seconds": 0,
+        "current_index": 0,
+        "expected_phase": "STATE_RACE_WEEK_COUNTDOWN",
+        "known_finding": "Expired local date clamps to zero and appears as race week",
+        "intended_phase": "STATE_SEASON_COMPLETE"
+    }
+]

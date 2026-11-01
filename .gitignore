@@ -8,3 +8,4 @@
 *.elf
 .DS_Store
 _site/
+__pycache__/

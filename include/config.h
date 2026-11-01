@@ -11,14 +11,14 @@
 // ESP Web Tools offers "Update" only when it matches the manifest name.
 #define FIRMWARE_VERSION    "0.10.0-dev"
 #define PROJECT_NAME        "F1_CYD_Notifications"
+#define PROJECT_DISPLAY_NAME "F1 CYD Notifications"
+#define PROJECT_AUTHOR      "Anthony Clarke"
 #define PROJECT_REPO_URL    "https://github.com/anthonyjclarke/F1_CYD_Notifications"
 #define BOARD_NAME          "ESP32-2432S028R (CYD 2.8\u2033)"   // web UI diagnostics
 
 // --- CYD Pin Mapping (v1/v2) ---
 // TFT display pins defined in platformio.ini build_flags
 #define PIN_BL          21    // Backlight (PWM)
-#define PIN_TOUCH_CS    33
-#define PIN_TOUCH_IRQ   36
 #define PIN_LED_R        4    // RGB LED
 #define PIN_LED_G       16
 #define PIN_LED_B       17

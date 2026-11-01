@@ -11,6 +11,7 @@ static DisplayState currentDisplayState = STATE_IDLE;
 static unsigned long lastDisplayChange = 0;
 static bool displayNeedsRedraw = true;
 static bool displayPartialUpdate = false;  // true = only countdown digits need refresh
+static bool startupDisplayActive = false;
 
 // Human-readable state name for debug output
 static const char* stateName(DisplayState s) {
@@ -115,6 +116,21 @@ DisplayState determinePhase(RaceData& race) {
         return STATE_IDLE;
     }
 #endif
+}
+
+// One boot-only pass, independent of the schedule phase and rotation timer.
+void startStartupDisplay() {
+    drawStartupScreen();
+    raceAnimation.start(millis());
+    startupDisplayActive = true;
+}
+
+static void finishStartupDisplay(RaceData& race) {
+    raceAnimation.stop();
+    startupDisplayActive = false;
+    currentDisplayState = determinePhase(race);
+    lastDisplayChange = millis();
+    requestRedraw();
 }
 
 // Advance to next display state within the current phase
@@ -226,6 +242,12 @@ void renderCurrentState(RaceData& race, DisplayState phase) {
 
 // Main display update - call from loop()
 void updateDisplay(RaceData& race) {
+    // Boot intro owns the screen until its single pass finishes.
+    if (startupDisplayActive) {
+        if (!raceAnimation.update(tft, millis())) return;
+        finishStartupDisplay(race);
+    }
+
     DisplayState phase = determinePhase(race);
     unsigned long rotateInterval = (phase >= STATE_POST_RACE_WINNER)
                                    ? POST_RACE_ROTATE_MS
@@ -292,12 +314,4 @@ void updateDisplay(RaceData& race) {
         advanceDisplayState(phase);
         renderCurrentState(race, phase);
     }
-}
-
-// Manual advance (touch input)
-void manualAdvanceDisplay(RaceData& race) {
-    DisplayState phase = determinePhase(race);
-    DBG_INFO("[Display] Manual advance from %s", stateName(currentDisplayState));
-    advanceDisplayState(phase);
-    lastDisplayChange = millis();
 }

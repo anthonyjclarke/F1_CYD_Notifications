@@ -3,6 +3,7 @@
 #include <cassert>
 #include <fstream>
 #include <iostream>
+#include "baseline_fixtures.h"
 
 static RaceData makeRace(time_t gp) {
     RaceData race = {};
@@ -18,6 +19,7 @@ static RaceData makeRace(time_t gp) {
 }
 
 int main(int argc, char** argv) {
+    runFixtureCases();
     time_t gp = fakeUtc;
     races[1] = makeRace(gp);
     RaceData& race = getCurrentRace();
@@ -79,15 +81,11 @@ int main(int argc, char** argv) {
     assert(!raceAnimation.isActive());
     assert(std::find(tft.labels.begin(), tft.labels.end(), "RACE DETAILS") != tft.labels.end());
 
-    // Re-entering starts a fresh pass. A tap cancels it without a late advance.
+    // Re-entering starts a fresh pass.
     currentDisplayState = STATE_RACE_WEEK_COUNTDOWN;
     requestRedraw();
     updateDisplay(race);
     assert(raceAnimation.isActive());
-    manualAdvanceDisplay(race);
-    updateDisplay(race);
-    assert(currentDisplayState == STATE_RACE_WEEK_EVENT_DETAILS);
-    assert(!raceAnimation.isActive());
 
     // A live session ending during a pass cancels it for post-race immediately.
     currentDisplayState = STATE_RACE_WEEK_COUNTDOWN;
@@ -123,7 +121,61 @@ int main(int argc, char** argv) {
     fakeMillis += 1000;
     updateDisplay(race);
     assert(currentDisplayState == STATE_RACE_WEEK_COUNTDOWN);
-    manualAdvanceDisplay(race);
+
+    // The boot intro survives redraw requests and millis rollover. Its exit
+    // clears partial-update state and starts a fresh normal rotation interval.
+    fakeUtc = gp - 3600;
+    fakeMillis = UINT32_MAX - 1000;
+    uint32_t introStart = fakeMillis;
+    displayPartialUpdate = true;
+    startStartupDisplay();
+    assert(startupDisplayActive);
+    fullRedraws = tft.fills;
+    int introRows = tft.imageRows;
+    updateDisplay(race);
+    assert(tft.imageRows == introRows + 56);
+    requestRedraw();
+    fakeMillis = introStart + ON_NOW_ANIMATION_MS - 1;
+    updateDisplay(race);
+    assert(startupDisplayActive);
+    assert(tft.fills == fullRedraws);
+    fakeMillis = introStart + ON_NOW_ANIMATION_MS;
+    updateDisplay(race);
+    assert(!startupDisplayActive && !raceAnimation.isActive());
+    assert(!displayPartialUpdate);
+    assert(tft.fills == fullRedraws + 1);
+    assert(currentDisplayState == STATE_RACE_WEEK_COUNTDOWN);
+    fakeMillis += DISPLAY_ROTATE_MS - 1;
+    updateDisplay(race);
+    assert(currentDisplayState == STATE_RACE_WEEK_COUNTDOWN);
+    ++fakeMillis;
+    updateDisplay(race);
+    assert(currentDisplayState == STATE_RACE_WEEK_EVENT_DETAILS);
+
+    // If boot ends during a live session, the regular live pass starts fresh.
+    fakeUtc = gp;
+    startStartupDisplay();
+    fakeMillis += ON_NOW_ANIMATION_MS;
+    updateDisplay(race);
+    assert(!startupDisplayActive && raceAnimation.isActive());
+    assert(currentDisplayState == STATE_RACE_WEEK_COUNTDOWN);
+    fakeMillis += ON_NOW_ANIMATION_MS - 1;
+    updateDisplay(race);
+    assert(currentDisplayState == STATE_RACE_WEEK_COUNTDOWN);
+    ++fakeMillis;
+    updateDisplay(race);
+    assert(currentDisplayState == STATE_RACE_WEEK_EVENT_DETAILS);
+
+    // A GP ending during the intro selects post-race at completion.
+    fakeUtc = gp + 7199;
+    startStartupDisplay();
+    fakeUtc = gp + 7200;
+    updateDisplay(race);
+    assert(startupDisplayActive);
+    fakeMillis += ON_NOW_ANIMATION_MS;
+    updateDisplay(race);
+    assert(!startupDisplayActive && !raceAnimation.isActive());
+    assert(currentDisplayState == STATE_POST_RACE_WINNER);
 
     // Real framebuffer composition: clipped edges, cadence, byte-order restore,
     // no leftover car/smoke, single completion, and uint32 millis wraparound.
@@ -145,7 +197,7 @@ int main(int argc, char** argv) {
         for (int y = 94; y < 150; ++y) {
             for (int x = 0; x < SCREEN_WIDTH; ++x) {
                 uint16_t pixel = frame.pixels[y * SCREEN_WIDTH + x];
-                sawCar |= pixel == 0xD800;  // Source livery accent (220, 0, 0)
+                sawCar |= pixel == frame.color565(255, 40, 32);  // Bright red bodywork
                 sawSmoke |= pixel == frame.color565(150, 150, 150);
                 if (preview.is_open()) {
                     char rgb[] = {char(((pixel >> 11) & 31) * 255 / 31),
@@ -162,6 +214,7 @@ int main(int argc, char** argv) {
             assert(frame.pixels[y * SCREEN_WIDTH + x] == (y == 136 ? COLOR_GRID : COLOR_BG));
     assert(animation.update(frame, start + ON_NOW_ANIMATION_MS));
     assert(!animation.update(frame, start + ON_NOW_ANIMATION_MS + 1));
-    std::cout << "PASS: GP timing, midnight, redraws, completion, tap, phase change, "
-                 "normal rotation, late start, frame composition and millis wraparound\n";
+    std::cout << "PASS: GP timing, midnight, redraws, completion, phase change, "
+                 "normal rotation, late start, startup transitions, frame composition "
+                 "and millis wraparound\n";
 }
