@@ -1,0 +1,28 @@
+{
+    "races": [
+        {
+            "round": 1,
+            "name": "Synthetic Standard GP",
+            "location": "Test Circuit",
+            "sessions": {
+                "fp1": "2026-03-13T10:00:00Z",
+                "fp2": "2026-03-13T14:00:00Z",
+                "fp3": "2026-03-14T10:00:00Z",
+                "qualifying": "2026-03-14T14:00:00Z",
+                "gp": "2026-03-15T14:00:00Z"
+            }
+        },
+        {
+            "round": 2,
+            "name": "Synthetic Next GP",
+            "location": "Second Circuit",
+            "sessions": {
+                "fp1": "2026-03-27T10:00:00Z",
+                "fp2": "2026-03-27T14:00:00Z",
+                "fp3": "2026-03-28T10:00:00Z",
+                "qualifying": "2026-03-28T14:00:00Z",
+                "gp": "2026-03-29T14:00:00Z"
+            }
+        }
+    ]
+}

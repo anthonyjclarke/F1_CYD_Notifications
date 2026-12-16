@@ -1,0 +1,16 @@
+{
+    "races": [
+        {
+            "round": 2,
+            "name": "Synthetic Sprint GP",
+            "location": "Test Circuit",
+            "sessions": {
+                "fp1": "2026-03-20T10:00:00Z",
+                "sprintQualifying": "2026-03-20T14:00:00Z",
+                "sprint": "2026-03-21T10:00:00Z",
+                "qualifying": "2026-03-21T14:00:00Z",
+                "gp": "2026-03-22T14:00:00Z"
+            }
+        }
+    ]
+}

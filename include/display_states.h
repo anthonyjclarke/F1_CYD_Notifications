@@ -11,6 +11,7 @@ static DisplayState currentDisplayState = STATE_IDLE;
 static unsigned long lastDisplayChange = 0;
 static bool displayNeedsRedraw = true;
 static bool displayPartialUpdate = false;  // true = only countdown digits need refresh
+static bool startupDisplayActive = false;
 
 // Human-readable state name for debug output
 static const char* stateName(DisplayState s) {
@@ -23,6 +24,8 @@ static const char* stateName(DisplayState s) {
         case STATE_POST_RACE_DRIVERS:      return "POST_RACE_DRIVERS";
         case STATE_POST_RACE_CONSTRUCTORS: return "POST_RACE_CONSTRUCTORS";
         case STATE_POST_RACE_NEXT_RACE:    return "POST_RACE_NEXT_RACE";
+        case STATE_SEASON_CHAMPIONS:       return "SEASON_CHAMPIONS";
+        case STATE_SEASON_NEXT:            return "SEASON_NEXT";
         default:                           return "UNKNOWN";
     }
 }
@@ -57,20 +60,15 @@ static CountdownTarget getCountdownTarget(RaceData& race) {
         time_t sessionTime = race.sessions[i].utcTime;
         SessionType sessionType = race.sessions[i].type;
 
-        // If this session is on today's date
-        if (isSameLocalDay(now, sessionTime)) {
-            // Check if session is currently running
-            uint16_t durationSecs = getSessionDurationSeconds(sessionType);
-            time_t sessionEndTime = sessionTime + durationSecs;
+        // A running session remains live even if it crosses local midnight.
+        if (sessionTime > 0 && now >= sessionTime &&
+            now < sessionTime + getSessionDurationSeconds(sessionType)) {
+            return {sessionTime, sessionType};
+        }
 
-            if (now >= sessionTime && now < sessionEndTime) {
-                // Session is currently running - return it
-                return {sessionTime, sessionType};
-            } else if (sessionTime > now) {
-                // Session hasn't started yet - return it
-                return {sessionTime, sessionType};
-            }
-            // Session has ended - continue looking for other sessions today
+        // Otherwise select the next session on today's local date.
+        if (sessionTime > now && isSameLocalDay(now, sessionTime)) {
+            return {sessionTime, sessionType};
         }
     }
 
@@ -103,12 +101,20 @@ DisplayState determinePhase(RaceData& race) {
     (void)race;
     return STATE_POST_RACE_WINNER;
 #else
+    // Off-season (last GP run, or next season loaded but not yet in race week): the
+    // champions rotation once final results are loaded, else the next-season screen.
+    uint16_t offYear = offSeasonYear();
+    if (offYear) {
+        return hasSeasonFinal(offYear) ? STATE_SEASON_CHAMPIONS : STATE_SEASON_NEXT;
+    }
+
     time_t now = nowUTC();
     long secsAfterGP = now - race.gpTimeUtc;
     int daysToFirst = daysUntilLocalDate(race.firstSessionUtc);
     int daysAfterGP = secsAfterGP / 86400;
 
-    if (secsAfterGP >= 0 && daysAfterGP < POST_RACE_DAYS) {
+    if (race.gpTimeUtc > 0 && now >= gpFinishedUtc(race.gpTimeUtc) &&
+        daysAfterGP < POST_RACE_DAYS) {
         // Post-race window
         return STATE_POST_RACE_WINNER;
     } else if (daysToFirst >= 0 && daysToFirst <= COUNTDOWN_WEEK_DAYS) {
@@ -121,9 +127,25 @@ DisplayState determinePhase(RaceData& race) {
 #endif
 }
 
+// One boot-only pass, independent of the schedule phase and rotation timer.
+void startStartupDisplay() {
+    drawStartupScreen();
+    raceAnimation.start(millis());
+    startupDisplayActive = true;
+}
+
+static void finishStartupDisplay(RaceData& race) {
+    raceAnimation.stop();
+    startupDisplayActive = false;
+    currentDisplayState = determinePhase(race);
+    lastDisplayChange = millis();
+    requestRedraw();
+}
+
 // Advance to next display state within the current phase
 void advanceDisplayState(DisplayState phase) {
     DisplayState prev = currentDisplayState;
+    raceAnimation.stop();
 
     switch (phase) {
         case STATE_RACE_WEEK_COUNTDOWN:
@@ -165,6 +187,21 @@ void advanceDisplayState(DisplayState phase) {
             }
             break;
 
+        case STATE_SEASON_CHAMPIONS:
+            // Off-season: champions → final race → final drivers → final constructors → next season
+            switch (currentDisplayState) {
+                case STATE_SEASON_CHAMPIONS:       currentDisplayState = STATE_POST_RACE_WINNER; break;
+                case STATE_POST_RACE_WINNER:       currentDisplayState = STATE_POST_RACE_DRIVERS; break;
+                case STATE_POST_RACE_DRIVERS:      currentDisplayState = STATE_POST_RACE_CONSTRUCTORS; break;
+                case STATE_POST_RACE_CONSTRUCTORS: currentDisplayState = STATE_SEASON_NEXT; break;
+                default:                           currentDisplayState = STATE_SEASON_CHAMPIONS; break;
+            }
+            break;
+
+        case STATE_SEASON_NEXT:
+            currentDisplayState = STATE_SEASON_NEXT;  // single screen until final results load
+            break;
+
         default:
             currentDisplayState = STATE_IDLE;
             break;
@@ -172,6 +209,7 @@ void advanceDisplayState(DisplayState phase) {
 
     DBG_INFO("[Display] Screen change: %s → %s", stateName(prev), stateName(currentDisplayState));
     displayNeedsRedraw = true;
+    displayPartialUpdate = false;
 }
 
 // Render the current display state.
@@ -204,17 +242,31 @@ void renderCurrentState(RaceData& race, DisplayState phase) {
             break;
 
         case STATE_POST_RACE_WINNER:
-            // In combined race-week mode races[1] is the new race; use races[0] for previous race title
-            drawRaceWinner(phase == STATE_RACE_WEEK_COUNTDOWN ? getPrevRace() : race);
+            // In combined race-week mode races[1] is the new race; use races[0] for previous race title.
+            // Off-season: the completed season's final race.
+            if (phase == STATE_SEASON_CHAMPIONS) drawRaceWinner(finalRace);
+            else drawRaceWinner(phase == STATE_RACE_WEEK_COUNTDOWN ? getPrevRace() : race);
             break;
 
         case STATE_POST_RACE_DRIVERS:
-            drawDriverStandings();
+            if (phase == STATE_SEASON_CHAMPIONS) drawDriverStandings("FINAL DRIVER STANDINGS");
+            else drawDriverStandings();
             break;
 
         case STATE_POST_RACE_CONSTRUCTORS:
-            drawConstructorStandings();
+            if (phase == STATE_SEASON_CHAMPIONS) drawConstructorStandings("FINAL CONSTRUCTOR STANDINGS");
+            else drawConstructorStandings();
             break;
+
+        case STATE_SEASON_CHAMPIONS:
+            drawSeasonChampions(finalSeason);
+            break;
+
+        case STATE_SEASON_NEXT: {
+            uint16_t offYear = offSeasonYear();
+            drawSeasonNext(offYear ? offYear : scheduleSeason, partial);
+            break;
+        }
 
         case STATE_POST_RACE_NEXT_RACE: {
             RaceData& nextRace = getNextRace();
@@ -228,6 +280,12 @@ void renderCurrentState(RaceData& race, DisplayState phase) {
 
 // Main display update - call from loop()
 void updateDisplay(RaceData& race) {
+    // Boot intro owns the screen until its single pass finishes.
+    if (startupDisplayActive) {
+        if (!raceAnimation.update(tft, millis())) return;
+        finishStartupDisplay(race);
+    }
+
     DisplayState phase = determinePhase(race);
     unsigned long rotateInterval = (phase >= STATE_POST_RACE_WINNER)
                                    ? POST_RACE_ROTATE_MS
@@ -253,19 +311,31 @@ void updateDisplay(RaceData& race) {
                currentDisplayState != STATE_POST_RACE_CONSTRUCTORS &&
                currentDisplayState != STATE_POST_RACE_NEXT_RACE) {
         phaseChanged = true;
+    } else if (phase == STATE_SEASON_CHAMPIONS &&
+               currentDisplayState != STATE_SEASON_CHAMPIONS &&
+               currentDisplayState != STATE_POST_RACE_WINNER &&
+               currentDisplayState != STATE_POST_RACE_DRIVERS &&
+               currentDisplayState != STATE_POST_RACE_CONSTRUCTORS &&
+               currentDisplayState != STATE_SEASON_NEXT) {
+        phaseChanged = true;
+    } else if (phase == STATE_SEASON_NEXT && currentDisplayState != STATE_SEASON_NEXT) {
+        phaseChanged = true;
     }
 
     if (phaseChanged) {
+        raceAnimation.stop();
         DBG_INFO("[Display] Phase change: %s → %s", stateName(currentDisplayState), stateName(phase));
         currentDisplayState = phase;
         displayNeedsRedraw = true;
+        displayPartialUpdate = false;
         lastDisplayChange = millis();
     }
 
     // Countdown state: update digits every second without full-screen flicker
     if (currentDisplayState == STATE_IDLE ||
         currentDisplayState == STATE_RACE_WEEK_COUNTDOWN ||
-        currentDisplayState == STATE_POST_RACE_NEXT_RACE) {
+        currentDisplayState == STATE_POST_RACE_NEXT_RACE ||
+        currentDisplayState == STATE_SEASON_NEXT) {
         static unsigned long lastCountdownUpdate = 0;
         if (millis() - lastCountdownUpdate >= COUNTDOWN_UPDATE_MS) {
             lastCountdownUpdate = millis();
@@ -277,19 +347,20 @@ void updateDisplay(RaceData& race) {
     }
 
     // Rotate between screens
-    if (currentDisplayState != STATE_IDLE &&
+    if (!raceAnimation.isActive() && currentDisplayState != STATE_IDLE &&
+        phase != STATE_SEASON_NEXT &&
         millis() - lastDisplayChange >= rotateInterval) {
         lastDisplayChange = millis();
         advanceDisplayState(phase);
     }
 
     renderCurrentState(race, phase);
-}
 
-// Manual advance (touch input)
-void manualAdvanceDisplay(RaceData& race) {
-    DisplayState phase = determinePhase(race);
-    DBG_INFO("[Display] Manual advance from %s", stateName(currentDisplayState));
-    advanceDisplayState(phase);
-    lastDisplayChange = millis();
+    // Animation owns the live countdown's duration. Service one frame per loop
+    // pass, then render the next screen immediately after the complete pass.
+    if (raceAnimation.update(tft, millis())) {
+        lastDisplayChange = millis();
+        advanceDisplayState(phase);
+        renderCurrentState(race, phase);
+    }
 }

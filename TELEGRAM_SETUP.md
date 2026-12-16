@@ -8,6 +8,7 @@ In this firmware, Telegram is used to **send outbound notifications**:
 - Race week notification
 - Pre-session notifications (1 hour before)
 - Race result notification
+- End-of-season summary and next-season calendar published
 - Manual verification message from the Web UI
 - Manual resend of the last successfully sent Telegram message
 
@@ -133,6 +134,8 @@ Implemented notifications:
   - Sprint
   - Race
 - Results after post-race data is available
+- End-of-season summary once the final race's results and final standings are loaded (once per season)
+- Calendar published when next year's schedule appears on the sportstimes feed (once per season; folded into the summary if it is already out)
 
 Deduplication:
 - Per-race bitmask saved to config straight after each send; it resets only when a later race becomes current.

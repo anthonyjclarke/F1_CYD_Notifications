@@ -296,3 +296,129 @@ void checkNotifications(RaceData& race, AppConfig& cfg) {
         }
     }
 }
+
+// --- End of season ---
+
+static void appendStandingsTop3(String& msg, const StandingEntry* list, uint8_t count) {
+    const char* medals[] = {"🥇", "🥈", "🥉"};
+    for (uint8_t i = 0; i < count && i < 3; i++) {
+        msg += medals[i];
+        msg += " ";
+        msg += list[i].name;
+        msg += " - ";
+        msg += list[i].points;
+        msg += " pts\n";
+    }
+}
+
+// Final race, champions and top-3 standings. Needs hasSeasonFinal(year).
+String formatSeasonEndMessage(uint16_t year) {
+    String msg = "🏆 *";
+    msg += year;
+    msg += " F1 Season Complete!*\n\n";
+
+    if (podiumCount > 0) {
+        msg += "🏁 Final round: ";
+        msg += finalRace.name;
+        msg += " Grand Prix, won by ";
+        msg += podium[0].driverName;
+        msg += " (";
+        msg += podium[0].constructor;
+        msg += ")\n\n";
+    }
+
+    if (driverStandingsCount > 0) {
+        msg += "👑 *";
+        msg += driverStandings[0].name;
+        msg += "* is the ";
+        msg += year;
+        msg += " World Champion!\n\n";
+    }
+
+    msg += "*Drivers' Championship*\n";
+    appendStandingsTop3(msg, driverStandings, driverStandingsCount);
+    msg += "\n*Constructors' Championship*\n";
+    appendStandingsTop3(msg, constructorStandings, constructorStandingsCount);
+
+    msg += "\n📅 ";
+    if (scheduleSeason > year && seasonCount > 0) {
+        char opener[48];
+        formatLocalFullDate(seasonRaces[0].gpTimeUtc, opener, sizeof(opener));
+        msg += "The ";
+        msg += scheduleSeason;
+        msg += " calendar is out: ";
+        msg += seasonCount;
+        msg += " races, opening with the ";
+        msg += seasonRaces[0].name;
+        msg += " Grand Prix on ";
+        msg += opener;
+        msg += ".";
+    } else {
+        msg += "I'll message you when the ";
+        msg += year + 1;
+        msg += " calendar is published.";
+    }
+    return msg;
+}
+
+// Next season's calendar has appeared on the schedule feed
+String formatCalendarPublishedMessage() {
+    String msg = "📅 *";
+    msg += scheduleSeason;
+    msg += " F1 Calendar Published!*\n\n";
+    msg += seasonCount;
+    msg += " races";
+    uint8_t sprints = 0;
+    for (uint8_t i = 0; i < seasonCount; i++) if (seasonRaces[i].isSprint) sprints++;
+    if (sprints) {
+        msg += " (";
+        msg += sprints;
+        msg += " sprint weekends)";
+    }
+    msg += "\n\n";
+
+    if (seasonCount > 0) {
+        char buf[48];
+        formatLocalFullDate(seasonRaces[0].gpTimeUtc, buf, sizeof(buf));
+        msg += "🏁 Opener: *";
+        msg += seasonRaces[0].name;
+        msg += " Grand Prix*\n";
+        msg += buf;
+        msg += "\n\n";
+        formatLocalFullDate(seasonRaces[seasonCount - 1].gpTimeUtc, buf, sizeof(buf));
+        msg += "🏆 Finale: ";
+        msg += seasonRaces[seasonCount - 1].name;
+        msg += " Grand Prix\n";
+        msg += buf;
+    }
+    return msg;
+}
+
+// End-of-season summary and "calendar published", once each per season.
+// Called every minute from loop(), alongside checkNotifications().
+void checkSeasonNotifications(AppConfig& cfg) {
+    if (!cfg.telegramEnabled || !ntpHasSynced()) return;
+
+    uint16_t year = offSeasonYear();
+    if (year && hasSeasonFinal(year) && year > cfg.seasonEndNotified) {
+        DBG_INFO("[Telegram] Sending end-of-season summary for %u", year);
+        if (sendTelegramMessage(cfg, formatSeasonEndMessage(year))) {
+            cfg.seasonEndNotified = year;
+            // The summary already announced a published calendar
+            if (scheduleSeason > year && scheduleSeason > cfg.calendarNotified) {
+                cfg.calendarNotified = scheduleSeason;
+            }
+            saveConfig(cfg);
+        }
+        return;  // one message per check
+    }
+
+    // Only while the new season is still ahead - never announce a season already running
+    if (scheduleSeason > cfg.calendarNotified && year != 0 && year + 1 == scheduleSeason) {
+        DBG_INFO("[Telegram] Sending %u calendar published message", scheduleSeason);
+        if (sendTelegramMessage(cfg, formatCalendarPublishedMessage())) {
+            cfg.calendarNotified = scheduleSeason;
+            saveConfig(cfg);
+        }
+    }
+}

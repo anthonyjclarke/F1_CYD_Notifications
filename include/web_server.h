@@ -19,6 +19,7 @@
 #include "screenshot_capture.h"
 #include "telegram_handler.h"
 #include "timezone_ntp_options.h"
+#include "admin_web_access.h"
 
 static AsyncWebServer server(WEB_SERVER_PORT);
 static AppConfig* _webConfigPtr = nullptr;
@@ -165,7 +166,7 @@ footer a{color:var(--muted)}
 </section>
 
 <section class="panel">
-  <p class="eyebrow">2026 season</p>
+  <p class="eyebrow" id="seasonEyebrow">Season</p>
   <nav class="actions" style="margin-bottom:12px">
     <button type="button" class="tab active" id="sbtn-cal" onclick="showSeasonTab('cal')">Calendar</button>
     <button type="button" class="tab" id="sbtn-done" onclick="showSeasonTab('done')">Completed races</button>
@@ -217,6 +218,7 @@ footer a{color:var(--muted)}
 <section class="panel">
   <p class="eyebrow">Time</p>
   <h2>Timezone &amp; NTP</h2>
+  <p class="sub">Administrator access: press BOOT on the display to show its password. Hold BOOT for five seconds, then release, to reset only that password.</p>
   <p class="sub">Session times on the display and here follow this timezone.</p>
   <div class="form-grid">
     <label>Timezone<select id="tz" name="tz"></select></label>
@@ -333,13 +335,29 @@ const brightLabel = v => v == 0 ? 'Auto' : v;
 bright.oninput = () => $('brightVal').textContent = brightLabel(bright.value);
 
 const TABS = ['sch', 'cfg', 'diag'];
-function showTab(t) {
+let adminUnlocked = false;
+async function showTab(t) {
   if (!TABS.includes(t)) t = 'sch';
+  if (t !== 'sch' && !adminUnlocked) {
+    try {
+      const r = await fetch('/api/admin', {cache:'no-store'});
+      if (!r.ok) throw new Error('Sign-in was cancelled or unavailable');
+      adminUnlocked = true;
+      await loadConfig();
+      await loadDebug();
+    } catch(e) {
+      adminUnlocked = false;
+      $('msg').className = 'msg err';
+      $('msg').textContent = 'Administrator access required. Press BOOT on the display to show the password.';
+      return;
+    }
+  }
   TABS.forEach(k => {
     $('tab-' + k).hidden = k !== t;
     $('btn-' + k).classList.toggle('active', k === t);
   });
   history.replaceState(null, '', '#' + t);
+  loadStatus();
 }
 
 const SEASON_TABS = ['cal', 'done', 'drv', 'con'];
@@ -390,6 +408,7 @@ async function renderLogo() {
 async function loadConfig() {
   try {
     const r = await fetch('/api/config');
+    if (!r.ok) throw new Error(r.status);
     const c = await r.json();
     $('tz').value   = c.tz     || 'Europe/London';
     $('ntp').value  = c.ntp    || 'pool.ntp.org';
@@ -397,13 +416,20 @@ async function loadConfig() {
     $('chat').value = c.chat   || '';
     bright.value    = c.bright ?? 128;   // 0 = auto, keep it
     $('brightVal').textContent = brightLabel(bright.value);
-  } catch(e) { console.error(e); }
+  } catch(e) { throw e; }
 }
 
 async function loadStatus() {
   try {
-    const r = await fetch('/api/status');
+    const r = await fetch(adminUnlocked ? '/api/status' : '/api/info', {cache:'no-store'});
+    if (!r.ok) throw new Error(r.status);
     const s = await r.json();
+    $('schTz').textContent = s.tz;
+    $('status').className = s.ntpSynced ? 'badge' : 'badge busy';
+    $('status').hidden = statusDismissed && s.ntpSynced;
+    $('statusMain').textContent = 'Connected · v' + s.fw;
+    $('statusSub').textContent = s.ntpSynced ? 'Device time ' + s.localTime : 'NTP not synced';
+    if (!adminUnlocked) return;
     $('heap').textContent   = s.heap   || '-';
     $('uptime').textContent = s.uptime || '-';
     if (s.ldr !== undefined) $('ldrVal').textContent = s.ldr;
@@ -694,8 +720,8 @@ function fmtGpDate(utcSec) {
 
 // Winners for completed rounds, fetched by the browser straight from Jolpica (CORS-enabled)
 // so the device makes no extra HTTPS request. Keyed by round -> {name, url}.
-async function loadWinners() {
-  const r = await fetch('https://api.jolpi.ca/ergast/f1/2026/results/1.json?limit=30');
+async function loadWinners(season) {
+  const r = await fetch('https://api.jolpi.ca/ergast/f1/' + season + '/results/1.json?limit=30');
   const d = await r.json();
   const w = {};
   (d.MRData.RaceTable.Races || []).forEach(race => {
@@ -721,6 +747,7 @@ async function loadRaces() {
     const r = await fetch('/api/races');
     const d = await r.json();
     const races = d.races || [];
+    $('seasonEyebrow').textContent = d.season + ' season';
     const now = Math.floor(Date.now() / 1000);
     const upcoming = races.filter(x => x.gp >= now);
     const done = races.filter(x => x.gp < now).reverse();  // Most recent first
@@ -752,7 +779,7 @@ async function loadRaces() {
       cells[race.round] = row.lastElementChild;
     });
     let winners = null;
-    try { winners = await loadWinners(); } catch(_) {}
+    try { winners = await loadWinners(d.season); } catch(_) {}
     done.forEach(race => {
       const cell = cells[race.round];
       const w = winners && winners[race.round];
@@ -772,19 +799,28 @@ async function loadRaces() {
 // Driver + constructor standings, fetched by the browser from Jolpica (same as winners above)
 const numCell = v => '<td class="cd">' + v + '</td>';
 
-async function loadStandingsList(kind) {
-  const r = await fetch('https://api.jolpi.ca/ergast/f1/2026/' + kind + 'Standings.json?limit=30');
+// Season whose standings to show: the loaded season, or in the off-season before the new
+// one starts, the season just completed (from /api/races).
+async function standingsSeason() {
+  const r = await fetch('/api/races');
+  return (await r.json()).standingsSeason;
+}
+
+async function loadStandingsList(kind, season) {
+  const r = await fetch('https://api.jolpi.ca/ergast/f1/' + season + '/' + kind + 'Standings.json?limit=30');
   const d = await r.json();
   return d.MRData.StandingsTable.StandingsLists[0] || null;
 }
 
 function standingsNote(list) {
-  return 'After round ' + list.round + '. Standings from the Jolpica F1 API.';
+  return list.season + ' season, after round ' + list.round + '. Standings from the Jolpica F1 API.';
 }
 
 async function loadStandings() {
+  let season = 0;
   try {
-    const list = await loadStandingsList('driver');
+    season = await standingsSeason();
+    const list = await loadStandingsList('driver', season);
     const tb = $('drvBody');
     if (!list) { tb.innerHTML = '<tr><td colspan="5" class="muted">No standings yet</td></tr>'; }
     else {
@@ -799,7 +835,8 @@ async function loadStandings() {
   } catch(e) { $('drvBody').innerHTML = '<tr><td colspan="5" class="muted">Load failed</td></tr>'; }
 
   try {
-    const list = await loadStandingsList('constructor');
+    if (!season) season = await standingsSeason();
+    const list = await loadStandingsList('constructor', season);
     const tb = $('conBody');
     if (!list) { tb.innerHTML = '<tr><td colspan="4" class="muted">No standings yet</td></tr>'; }
     else {
@@ -850,12 +887,10 @@ function populateSelects() {
   });
 }
 
-showTab(location.hash.slice(1));
 renderLogo();
 populateSelects();
-loadConfig();
+showTab(location.hash.slice(1));
 loadStatus();
-loadDebug();
 loadSchedule();
 loadRaces();
 loadStandings();
@@ -920,6 +955,29 @@ static void sendTelegramQueueResponse(AsyncWebServerRequest* request, bool allow
 
 void setupWebServer(AppConfig& cfg) {
     _webConfigPtr = &cfg;
+    server.addHandler(new AdminGuardHandler());
+
+    // Public status has only the fields needed by schedule viewers.
+    server.on("/api/info", HTTP_GET, [](AsyncWebServerRequest* request) {
+        JsonDocument doc;
+        doc["fw"] = FIRMWARE_VERSION;
+        doc["ntpSynced"] = ntpHasSynced();
+        doc["tz"] = _webConfigPtr ? _webConfigPtr->timezone : "";
+        char localTime[48];
+        formatLocalFullDate(nowUTC(), localTime, sizeof(localTime));
+        doc["localTime"] = localTime;
+        String json;
+        serializeJson(doc, json);
+        request->send(200, "application/json", json);
+    });
+    server.on("/api/admin", HTTP_GET, [](AsyncWebServerRequest* request) {
+        AsyncWebServerResponse* response = request->beginResponse(200, "application/json", "{\"authenticated\":true}");
+        response->addHeader("Cache-Control", "no-store");
+        request->send(response);
+    });
+    server.on("/favicon.ico", HTTP_GET, [](AsyncWebServerRequest* request) {
+        request->send(204);
+    });
 
     // Serve config page
     server.on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
@@ -1089,6 +1147,8 @@ void setupWebServer(AppConfig& cfg) {
         doc["raceRound"] = race.round;
         doc["raceName"]  = race.name;
         doc["resultsRound"] = resultsRound;
+        doc["season"]       = scheduleSeason;
+        doc["offSeason"]    = offSeasonYear();
         String json;
         serializeJson(doc, json);
         request->send(200, "application/json", json);
@@ -1102,7 +1162,7 @@ void setupWebServer(AppConfig& cfg) {
 
         // Detect post-race window
         bool inPostRace = (race.gpTimeUtc > 0 &&
-                           now >= race.gpTimeUtc &&
+                           now >= gpFinishedUtc(race.gpTimeUtc) &&
                            (now - race.gpTimeUtc) < (POST_RACE_DAYS * 86400L));
 
         JsonDocument doc;
@@ -1171,6 +1231,9 @@ void setupWebServer(AppConfig& cfg) {
             r["isSprint"] = seasonRaces[i].isSprint;
             r["gp"]       = (long)seasonRaces[i].gpTimeUtc;
         }
+        doc["season"] = scheduleSeason;
+        uint16_t offYear = offSeasonYear();
+        doc["standingsSeason"] = offYear ? offYear : scheduleSeason;
         String json;
         serializeJson(doc, json);
         request->send(200, "application/json", json);
@@ -1263,6 +1326,10 @@ void setupWebServer(AppConfig& cfg) {
     // POST screenshot capture — queued for main-loop execution
     // Works with or without SD card: SD path saves to file, RAM path captures to heap buffer.
     server.on("/api/screenshot", HTTP_POST, [](AsyncWebServerRequest* request) {
+        if (adminCredentialsVisible.load()) {
+            request->send(409, "application/json", "{\"error\":\"Credentials are displayed\"}");
+            return;
+        }
         JsonDocument doc;
 
         if (isScreenshotReady()) {
@@ -1287,7 +1354,9 @@ void setupWebServer(AppConfig& cfg) {
 #endif
 
     // ElegantOTA
-    ElegantOTA.begin(&server);
+    // Native authentication also protects upload chunks, which execute before
+    // normal request middleware. These credentials stay immutable until reboot.
+    ElegantOTA.begin(&server, ADMIN_USERNAME, adminCredentials.password());
 
     server.begin();
     DBG_INFO("[Web] Server started on port %d", WEB_SERVER_PORT);

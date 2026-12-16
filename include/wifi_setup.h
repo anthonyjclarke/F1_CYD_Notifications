@@ -7,11 +7,11 @@
 #include "debug.h"
 #include "config_manager.h"
 #include "network/improv_setup.h"
+#include "admin_access.h"
+#include "display_renderer.h"
 
 // Custom WiFiManager parameters
 static WiFiManagerParameter* wmTzParam    = nullptr;
-static WiFiManagerParameter* wmBotParam   = nullptr;
-static WiFiManagerParameter* wmChatParam  = nullptr;
 
 // Pointer to config for save callback
 static AppConfig* _wmConfigPtr = nullptr;
@@ -19,8 +19,6 @@ static AppConfig* _wmConfigPtr = nullptr;
 void wmSaveParamsCallback() {
     if (!_wmConfigPtr) return;
     if (wmTzParam)   strlcpy(_wmConfigPtr->timezone, wmTzParam->getValue(),  sizeof(_wmConfigPtr->timezone));
-    if (wmBotParam)  strlcpy(_wmConfigPtr->botToken, wmBotParam->getValue(), sizeof(_wmConfigPtr->botToken));
-    if (wmChatParam) strlcpy(_wmConfigPtr->chatId,   wmChatParam->getValue(), sizeof(_wmConfigPtr->chatId));
     _wmConfigPtr->telegramEnabled =
         strlen(_wmConfigPtr->botToken) > 0 && strlen(_wmConfigPtr->chatId) > 0;
     saveConfig(*_wmConfigPtr);
@@ -31,17 +29,32 @@ void wmSaveParamsCallback() {
 bool setupWiFi(AppConfig& cfg) {
     _wmConfigPtr = &cfg;
 
+    // Enable RF entropy before creating a device-unique administrator password.
+    if (!WiFi.mode(WIFI_STA)) {
+        DBG_ERROR("[WiFi] Could not initialize WiFi");
+        ESP.restart();
+        return false;
+    }
+    if (!adminCredentials.begin()) {
+        // A generated, local-only ephemeral key can still secure the setup AP;
+        // management HTTP remains closed until the password is durably stored.
+        DBG_ERROR("[Admin] Credential storage unavailable; management access disabled");
+    }
+
     WiFiManager wm;
+    wm.setDebugOutput(false);  // Its debug paths can print the setup AP password.
     wm.setConfigPortalTimeout(WIFI_TIMEOUT_SEC);
+    wm.setAPCallback([](WiFiManager*) {
+        adminCredentialsVisible.store(true);
+        drawAdminAccessScreen(adminCredentials.password(), adminCredentials.ready());
+    });
+    // Never copy saved Telegram secrets into a provisioning page. Parameters
+    // are edited through the authenticated web UI after Wi-Fi is established.
 
     // Add custom parameters
     wmTzParam   = new WiFiManagerParameter("tz",   "Timezone (IANA)", cfg.timezone, 48);
-    wmBotParam  = new WiFiManagerParameter("bot",  "Telegram Bot Token", cfg.botToken, 64);
-    wmChatParam = new WiFiManagerParameter("chat", "Telegram Chat ID", cfg.chatId, 16);
 
     wm.addParameter(wmTzParam);
-    wm.addParameter(wmBotParam);
-    wm.addParameter(wmChatParam);
 
     wm.setSaveParamsCallback(wmSaveParamsCallback);
     wm.setHostname(MDNS_HOSTNAME);  // Router lists the device as "f1" (e.g. f1.localdomain)
@@ -52,7 +65,7 @@ bool setupWiFi(AppConfig& cfg) {
     // alongside the captive portal on a device with no WiFi.
     wm.setConfigPortalBlocking(false);
 #endif
-    bool connected = wm.autoConnect(WIFI_AP_NAME, WIFI_AP_PASSWORD);
+    bool connected = wm.autoConnect(WIFI_AP_NAME, adminCredentials.password());
 #if IMPROV_SETUP_ENABLED
     while (!connected && wm.getConfigPortalActive()) {
         if (wm.process()) { connected = true; break; }
@@ -63,9 +76,12 @@ bool setupWiFi(AppConfig& cfg) {
 
     // Clean up
     delete wmTzParam;   wmTzParam = nullptr;
-    delete wmBotParam;  wmBotParam = nullptr;
-    delete wmChatParam; wmChatParam = nullptr;
     _wmConfigPtr = nullptr;
+
+    if (adminCredentialsVisible.load()) {
+        drawSplashScreen();  // Remove every credential pixel before capture resumes.
+        adminCredentialsVisible.store(false);
+    }
 
     if (connected) {
         DBG_INFO("[WiFi] Connected. IP: %s, RSSI: %d dBm",

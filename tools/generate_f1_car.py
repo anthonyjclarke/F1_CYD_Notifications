@@ -1,36 +1,38 @@
 #!/usr/bin/env python3
-"""Generate an F1 racing car side-view pixel art as RGB565 PROGMEM header."""
+"""Generate the car header and previews. Optional dependency: Pillow."""
 
+from pathlib import Path
 from PIL import Image, ImageDraw
 
+ROOT = Path(__file__).resolve().parents[1]
 W, H = 100, 40
 TRANSPARENT = (0, 0, 0)    # Black background matches COLOR_BG - no transparency needed
 
 # Colors
-RED = (60, 60, 70)        # Car body (dark charcoal livery)
-DARK_RED = (35, 35, 42)   # Body shadow/detail
+BODY = (255, 40, 32)     # Bright red body, clearly distinct from the gray smoke
+BODY_SHADOW = (160, 12, 8)  # Deep red body shadow/detail
 BLACK = (0, 0, 0)         # Tires, outlines (same as background — tire outline handled by DARK_GRAY)
-DARK_GRAY = (40, 40, 40)  # Tire detail
-MID_GRAY = (80, 80, 80)   # Tire sidewall
-LIGHT_GRAY = (180, 180, 180)  # Wheel rim
+DARK_GRAY = (55, 60, 70)  # Tire detail
+MID_GRAY = (110, 115, 125)  # Tire sidewall
+LIGHT_GRAY = (215, 220, 230)  # Wheel rim
 WHITE = (255, 255, 255)   # Number, highlights
-YELLOW = (255, 200, 0)    # Nose tip accent
-ACCENT_RED = (220, 0, 0)  # Accent stripes on black body
+YELLOW = (255, 220, 40)   # Nose tip accent
+STRIPE = (255, 220, 40)   # Contrasting yellow livery stripe
 
 img = Image.new("RGB", (W, H), TRANSPARENT)
 d = ImageDraw.Draw(img)
 
 # --- Rear wing (tall, at rear of car) ---
 # Vertical pillar
-d.rectangle([83, 6, 85, 20], fill=DARK_RED)
+d.rectangle([83, 6, 85, 20], fill=BODY_SHADOW)
 # Top element
-d.rectangle([81, 4, 92, 7], fill=RED)
+d.rectangle([81, 4, 92, 7], fill=BODY)
 # Bottom element
-d.rectangle([82, 9, 91, 11], fill=RED)
+d.rectangle([82, 9, 91, 11], fill=BODY)
 
 # --- Main body / chassis ---
 # Floor plank (flat bottom)
-d.rectangle([10, 26, 88, 28], fill=DARK_RED)
+d.rectangle([10, 26, 88, 28], fill=BODY_SHADOW)
 
 # Main body polygon - side profile
 body_poly = [
@@ -57,7 +59,7 @@ body_poly = [
     (85, 27),   # rear floor
     (10, 27),   # front floor
 ]
-d.polygon(body_poly, fill=RED)
+d.polygon(body_poly, fill=BODY)
 
 # Cockpit opening (dark)
 cockpit = [
@@ -67,29 +69,29 @@ cockpit = [
 d.polygon(cockpit, fill=BLACK)
 
 # Driver helmet
-d.ellipse([44, 12, 49, 16], fill=(0, 100, 200))  # Blue helmet
+d.ellipse([44, 12, 49, 16], fill=(50, 155, 255))  # Bright blue helmet
 
 # Air intake above driver
-d.rectangle([55, 12, 59, 15], fill=DARK_RED)
+d.rectangle([55, 12, 59, 15], fill=BODY_SHADOW)
 
 # Body stripe / detail line
-d.line([(15, 22), (85, 22)], fill=ACCENT_RED, width=1)
+d.line([(15, 22), (85, 22)], fill=STRIPE, width=1)
 
 # Number area
 d.rectangle([25, 18, 35, 24], fill=WHITE)
-d.text((27, 17), "1", fill=ACCENT_RED)
+d.text((27, 17), "1", fill=BODY_SHADOW)
 
 # --- Front wing ---
-d.rectangle([3, 26, 18, 27], fill=RED)       # Main element
-d.rectangle([2, 28, 16, 29], fill=RED)        # Lower element
-d.rectangle([2, 25, 5, 26], fill=RED)         # Endplate
-d.rectangle([15, 24, 17, 29], fill=DARK_RED)  # Endplate inner
+d.rectangle([3, 26, 18, 27], fill=BODY)       # Main element
+d.rectangle([2, 28, 16, 29], fill=BODY)       # Lower element
+d.rectangle([2, 25, 5, 26], fill=BODY)        # Endplate
+d.rectangle([15, 24, 17, 29], fill=BODY_SHADOW)  # Endplate inner
 
 # Nose tip accent
 d.rectangle([3, 19, 6, 21], fill=YELLOW)
 
 # --- Rear diffuser ---
-d.rectangle([86, 24, 90, 28], fill=DARK_RED)
+d.rectangle([86, 24, 90, 28], fill=BODY_SHADOW)
 
 # --- Front tire ---
 tire_cx, tire_cy, tire_rx, tire_ry = 18, 30, 6, 6
@@ -121,8 +123,7 @@ def rgb888_to_rgb565(r, g, b):
     """Convert 8-bit RGB to 16-bit RGB565."""
     return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
 
-# Ensure no pixel accidentally matches transparent green exactly
-# (shift green channel slightly if needed)
+# Keep the black background compatible with the scanline compositor.
 pixels = []
 for y in range(H):
     for x in range(W):
@@ -136,14 +137,14 @@ for y in range(H):
 
 # Save preview PNG
 img_preview = img.copy()
-preview_path = "/Users/ant/PlatformIO/Projects/F1_CYD_Notifications/tools/f1_car_preview.png"
+preview_path = ROOT / "tools/f1_car_preview.png"
 img_preview.save(preview_path)
 # Also save a 4x scaled version for easier viewing
 img_big = img.resize((W * 4, H * 4), Image.NEAREST)
-img_big.save(preview_path.replace(".png", "_4x.png"))
+img_big.save(preview_path.with_name("f1_car_preview_4x.png"))
 
 # Write header file
-header_path = "/Users/ant/PlatformIO/Projects/F1_CYD_Notifications/include/f1_race_car.h"
+header_path = ROOT / "include/f1_race_car.h"
 with open(header_path, "w") as f:
     f.write("// F1 Racing Car - RGB565 format (side-view pixel art)\n")
     f.write(f"// Size: {W}x{H} pixels\n")

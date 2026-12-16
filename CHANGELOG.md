@@ -17,6 +17,38 @@ Version scheme: `MAJOR.MINOR.PATCH`
 
 ## [Unreleased]
 
+## [0.10.0] 17-12-2026
+
+### Added
+
+- Per-device administrator access for settings, diagnostics, screenshots, Telegram actions and ElegantOTA, with public schedule viewing. The password is shown locally; BOOT reveals it or resets it on a five-second hold followed by release. See `docs/ADMIN_ACCESS.md` for the trust model and the remaining detailed hardware checks.
+- Startup title and credits screen after boot data loading, using the car-and-smoke animation for one 4.2-second pass. Credits name Anthony Clarke and schedule/results sources sportstimes / Jolpica. Completion enters the first normal screen automatically; serial and OTA continue to be serviced during the intro.
+- Live-session countdown animation: a smaller 70 × 28 car accelerates across the screen with trailing smoke, then advances after a 4.2-second pass. Timing is configurable in `include/config.h`.
+- Project guidance in `AGENTS.md`, a source review in `docs/CODE_ANALYSIS.md`, host display regression checks in `tests/host/` (now including off-season rotation and season boundaries) and administrator access checks in `tests/admin/`.
+- End of season: once the last GP has run, the display switches to an off-season rotation – World Champions, final race result, final driver and constructor standings, then the next season. Final results are fetched from Jolpica (and re-fetched after a reboot) instead of the normal post-race poll.
+- End-of-season Telegram summary, sent once per season: final race winner, World Champion, top three drivers and constructors, and whether next year's calendar is out.
+- Next-season monitoring: in the off-season the device checks the sportstimes feed for next year's calendar every 6 hours. When it appears (with GP times) it becomes the active season, a "calendar published" Telegram message is sent once, and the next-season screen counts down to the opener's first practice. The off-season rotation continues until the opener's race week.
+
+### Fixed
+
+- After the final race the countdown fell back to a past session ("no future sessions found"); the season year is no longer hardcoded to 2026 in the schedule/Jolpica URLs or the web UI season panel.
+- Improv serial input now checks frame capacity and nested Wi-Fi credential lengths before access, rejects malformed packets, and expires partial frames after a one-second service gap. Installer reply compatibility patches are retained; sanitizer-backed parser checks cover malformed input and recovery.
+- Post-race display and web schedule classification now start at the nominal GP finish, allowing the live GP animation to appear during the race.
+- Sessions crossing local midnight remain eligible for the live countdown. Screen changes clear partial-redraw state and cancel any running animation.
+
+### Changed
+
+- The season year is a runtime setting (`season` in `/config.json`, default `DEFAULT_SEASON`), with `seasonEnd` and `calYear` recording the season summary and calendar messages already sent. Podium ownership now checks season as well as round. `/api/races` returns `season` and `standingsSeason`; `/api/status` returns `season` and `offSeason`.
+- The setup hotspot uses the device's unique password. Telegram credentials are configured through authenticated Settings and are no longer prefilled into the captive portal. Credential screens are excluded from SD/RAM screenshots.
+- Changed the startup and live-session car to bright red bodywork with yellow detailing and clearer wheel/helmet details after the silver-blue palette still appeared grey on the CYD. Confirmed on the CYD.
+- Car asset generator resolves output paths from its own location; Pillow is optional and is not needed for normal firmware builds.
+
+### Removed
+
+- Touch initialization, calibration, polling, manual screen advancement, startup skip prompt and touch build flags at the user's request. Screens and the startup intro advance automatically.
+
+---
+
 ## [0.9.0] 01-11-2026
 
 ### Added

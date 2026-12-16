@@ -1,7 +1,7 @@
 # F1 CYD Notifications
 
 <!-- Note: Update version badge below when FIRMWARE_VERSION changes in include/config.h -->
-![Version](https://img.shields.io/badge/version-0.9.0-blue.svg)
+![Version](https://img.shields.io/badge/version-0.10.0-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-ESP32-blue.svg)
 ![License](https://img.shields.io/badge/license-MIT-yellow.svg)
 
@@ -43,10 +43,11 @@ it **erases WiFi**; the LittleFS settings survive it.
 - Connects to Wi-Fi with captive portal onboarding (WiFiManager); auto-reconnects if connection drops
 - Syncs NTP time using configurable timezone (IANA format); persists last-known-good epoch to LittleFS so the clock survives a failed NTP boot
 - Web UI provides curated dropdowns for Timezone and NTP server; saving a new timezone immediately recalculates all session local times and forces the TFT display to refresh so schedule times reflect the chosen zone
-- Fetches 2026 F1 schedule from Sportstimes JSON
+- Fetches the current season's F1 schedule from Sportstimes JSON
 - Displays rotating race-week and post-race screens on TFT
+- After the last race: World Champions, final standings and a next-season screen; watches the schedule feed for next year's calendar and moves to it automatically
 - Polls post-race results/standings from Jolpica API
-- Sends Telegram notifications (race week, pre-session, result) with Web UI test/resend controls
+- Sends Telegram notifications (race week, pre-session, result, end-of-season summary, next calendar published) with Web UI test/resend controls
 - Serves local config/status UI and OTA firmware update page
 - Captures live TFT screenshots to MicroSD as BMP files
   
@@ -54,7 +55,7 @@ it **erases WiFi**; the LittleFS settings survive it.
 
 - Board: ESP32-2432S028R (2.8" ILI9341 touch TFT)
 - Display: 320x240 landscape
-- Touch: TFT_eSPI touch controller
+- Touch input: unused; screen advancement is automatic
 - Backlight: PWM on `PIN_BL`
 - RGB LED: active-low status LED
 - LDR: optional auto-brightness input
@@ -80,6 +81,8 @@ Project configuration: [platformio.ini](./platformio.ini)
 ```bash
 pio run
 ```
+
+The checked-in car asset is used directly by normal builds. To edit its palette or geometry, install the optional Python dependency with `python3 -m pip install Pillow`, then run `python3 tools/generate_f1_car.py`. It regenerates `include/f1_race_car.h` and the two previews under `tools/`; output paths resolve from the script's location. Run `python3 tools/preview_race_animation.py` to check the rendered animation strip afterwards.
 
 To try the installer page against your own build, after `pio run`:
 
@@ -118,11 +121,12 @@ pio device monitor -b 115200
 
 ## First Boot and Setup
 
-1. Device starts WiFiManager portal AP: `F1-Display`
-2. Connect and provide Wi-Fi credentials
-3. Optionally set timezone + Telegram token/chat in portal
-4. Device re-joins network and prints IP on serial
-5. Open `http://f1.local/` (or `http://<device-ip>/`) for full config UI
+1. The device generates a unique password and displays it locally. Join the two password lines without spaces.
+2. If Wi-Fi is not configured, join `F1-Display` using that password and provide Wi-Fi credentials. Timezone is optional in the portal; Telegram settings are entered later.
+3. Open `http://f1.local/` (or `http://<device-ip>/`). Schedule viewing is public; Settings, diagnostics and OTA require username `admin` and the displayed password.
+4. After startup, press and release BOOT to show the password for 20 seconds. Hold BOOT for five seconds, then release, to reset only the administrator password and restart. Wi-Fi, settings and notification history are preserved.
+
+Existing devices keep their Wi-Fi and configuration when upgrading. The first upgrade displays the new administrator password before the startup animation. See [Administrator access and recovery](docs/ADMIN_ACCESS.md) for the local HTTP trust model and hardware checks still pending.
 
 ## TFT Screens
 
@@ -183,7 +187,7 @@ Priority 3 — IDLE
 | `STATE_POST_RACE_CONSTRUCTORS` | Constructor championship standings (top `STANDINGS_TOP_N`) |
 | `STATE_POST_RACE_NEXT_RACE` | Countdown to next race (same as IDLE view) |
 
-Touch input manually advances to the next state in the active phase.
+Screens advance automatically using the active phase's rotation interval or animation completion. Touch input is unused.
 
 ## Functional Operation
 
@@ -198,14 +202,14 @@ Touch input manually advances to the next state in the active phase.
 7. Connect Wi-Fi
 8. Sync time
 9. Fetch schedule (fallback to cache)
-10. Init Telegram (if enabled)
+10. Report Telegram enablement (stateless HTTPS sends)
 11. Start web server + OTA
-12. Init touch and enter main loop
+12. Clear the status LED and play a 4.2-second car-and-smoke intro with the project title, firmware version, creator and data credits, then enter normal display rotation automatically. It runs after boot data loading, while serial, time maintenance and OTA continue to be serviced.
 
 ### Main loop periodic tasks
 
 - `events()` for ezTime maintenance
-- Touch polling for manual screen advance
+- BOOT button handling for local password reveal/recovery
 - Display render/update state machine
 - Notifications check every **60s**
 - Post-race results polling every **30m** (active window only)
@@ -218,8 +222,14 @@ Touch input manually advances to the next state in the active phase.
 
 ### Data sources
 
-- Schedule: [sportstimes/f1](https://github.com/sportstimes/f1) — `https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/2026.json`
-- Results/standings: [Jolpica F1 API](https://github.com/jolpica/jolpica-f1) — `https://api.jolpi.ca/ergast/f1/2026`
+- Schedule: [sportstimes/f1](https://github.com/sportstimes/f1) — `https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/<year>.json`
+- Results/standings: [Jolpica F1 API](https://github.com/jolpica/jolpica-f1) — `https://api.jolpi.ca/ergast/f1/<year>`
+
+`<year>` is the active season, saved in `/config.json`. Once its last GP has run and the final results are in, the device checks for `<year + 1>.json` every 6 hours and switches to it when it is published.
+
+### End of season
+
+After the final GP the display shows an off-season rotation (10 s each): World Champions → final race result → final driver standings → final constructor standings → next season. The next-season screen says the calendar is not yet published, or counts down to the opener's first practice once it is. The normal race-week rotation returns in the opener's race week. Telegram sends one end-of-season summary and one "calendar published" message per season.
 
 ## Telegram Notifications
 
@@ -239,6 +249,8 @@ Notification types:
   - Qualifying
   - Race
 - Race result notification after data becomes available
+- End-of-season summary (final race winner, World Champion, top three drivers and constructors), once per season
+- Next season's calendar published (race and sprint count, opener and finale), once per season
 
 Each notification is sent once per race: a bitmask saved to config right after each send, reset only when a later race becomes current, with sends paused until NTP has synced. The resend cache is stored separately at `/telegram_last.txt`; it can survive reboot, but it only contains a message that previously sent successfully.
 
@@ -246,17 +258,19 @@ Each notification is sent once per race: a bitmask saved to config right after e
 
 A light, single-page UI with three tabs. The status bar under the header shows connection, firmware version and NTP state, refreshed every 10 s.
 
-- **Schedule** – cards for the next session (live countdown), Grand Prix time and races left; the post-race podium; this weekend's sessions; and the 2026 season panel (below).
+The Schedule tab is public. Opening either management tab triggers the browser's administrator sign-in dialog; the password is shown only on the TFT. Screenshots are blocked while that local password screen is visible.
+
+- **Schedule** – cards for the next session (live countdown), Grand Prix time and races left; the post-race podium; this weekend's sessions; and the season panel (below).
 - **Settings** – timezone and NTP server, display brightness (0 = auto), Telegram bot token and chat ID with test / resend.
 - **System / Diagnostics** – firmware, network, hardware, system and F1-data panels, plus OTA update, TFT screenshot and serial debug level.
 
 The open tab is kept in the URL (`/#sch`, `/#cfg`, `/#diag`). The status bar can be dismissed with ×; it reappears by itself if the device is unreachable or NTP isn't synced.
 
-The **2026 season** panel at the bottom of the Schedule tab has four tabs:
+The **season** panel (titled with the active year) at the bottom of the Schedule tab has four tabs:
 
 - **Calendar** – upcoming rounds; the current race is highlighted.
 - **Completed races** – past rounds with the winner, linked to the full race results.
-- **Driver standings** – position, driver, team, wins and points for the whole grid.
+- **Driver standings** – position, driver, team, wins and points for the whole grid. In the off-season, before the next season starts, both standings tabs show the season just completed.
 - **Constructor standings** – position, team, wins and points.
 
 Winners and standings come from the Jolpica F1 API and are fetched by the browser, not the device, so they add no load or memory use on the ESP32. They reload with **Refresh**. A footnote shows which round the standings are after.
@@ -297,7 +311,7 @@ The device announces itself over mDNS as `f1.local` and registers `f1` as its DH
 - `POST /api/telegram/resend` resend the last successfully sent Telegram message
 - `GET /api/status` heap/uptime/IP and the Hardware & Diagnostics panel data
 - `GET /api/schedule` current race sessions
-- `GET /api/races` all season rounds, past and future
+- `GET /api/races` all season rounds, past and future, plus `season` and `standingsSeason`
 - `GET /api/debug` get debug level
 - `POST /api/debug` set debug level (0..4)
 - `POST /api/screenshot` queue TFT screenshot capture (SD card or RAM fallback)
@@ -379,8 +393,8 @@ Change at runtime from web UI or `/api/debug`.
 
 ## Known Limitations
 
-- Season URLs are hardcoded to **2026**
-- Web UI/API and OTA are unauthenticated on local network
+- Administrator access uses HTTP on the local network; see [docs/ADMIN_ACCESS.md](docs/ADMIN_ACCESS.md) for the trust model
+- No dedicated "no schedule" screen if the first boot has neither network nor a cached schedule
 - Some network clients currently use insecure TLS mode
 
 ## Project Structure
@@ -393,6 +407,8 @@ Change at runtime from web UI or `/api/debug`.
 - `include/web_server.h` local web UI + API + OTA
 - `include/config_manager.h` LittleFS config/cache I/O
 - `include/time_utils.h` NTP/timezone/countdown helpers
+- `include/admin_access.h` / `include/admin_web_access.h` administrator credentials, BOOT button and request guard
+- `tests/host/`, `tests/admin/`, `tests/improv/` host-side regression checks
 
 ## Acknowledgements
 

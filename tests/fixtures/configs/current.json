@@ -1,0 +1,12 @@
+{
+    "tz": "Australia/Sydney",
+    "ntp": "pool.ntp.org",
+    "bot": "SYNTHETIC-NOT-A-TELEGRAM-TOKEN",
+    "chat": "-1000000000000",
+    "bright": 0,
+    "notRound": 1,
+    "notBits": 7,
+    "notGp": 1773583200,
+    "resGp": 1772978400,
+    "tgOn": true
+}

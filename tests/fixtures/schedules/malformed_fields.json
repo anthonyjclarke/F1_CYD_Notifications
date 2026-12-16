@@ -1,0 +1,18 @@
+{
+    "races": [
+        {
+            "round": 1,
+            "name": "Missing GP",
+            "sessions": {
+                "fp1": "2026-02-30T10:00:00Z"
+            }
+        },
+        {
+            "round": 1,
+            "name": "Duplicate Round",
+            "sessions": {
+                "gp": "not-a-timestamp"
+            }
+        }
+    ]
+}
