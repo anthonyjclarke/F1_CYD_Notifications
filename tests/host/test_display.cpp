@@ -1,9 +1,14 @@
 #include "f1_data.h"
 #include "display_states.h"
+#include <algorithm>
 #include <cassert>
 #include <fstream>
 #include <iostream>
 #include "baseline_fixtures.h"
+
+static bool drew(const char* text) {
+    return std::find(tft.labels.begin(), tft.labels.end(), text) != tft.labels.end();
+}
 
 static RaceData makeRace(time_t gp) {
     RaceData race = {};
@@ -177,6 +182,74 @@ int main(int argc, char** argv) {
     assert(!startupDisplayActive && !raceAnimation.isActive());
     assert(currentDisplayState == STATE_POST_RACE_WINNER);
 
+    // Off-season: the last GP of the loaded season has run, final results not loaded yet.
+    // One static screen - no rotation, and the 1 s tick redraws nothing on the same day.
+    seasonCount = 1;
+    seasonRaces[0].round = race.round;
+    seasonRaces[0].gpTimeUtc = gp;
+    scheduleSeason = 2026;
+    race.season = 2026;
+    fakeUtc = gp + 7200;
+    assert(offSeasonYear() == 2026);
+    assert(determinePhase(race) == STATE_SEASON_NEXT);
+    updateDisplay(race);
+    assert(currentDisplayState == STATE_SEASON_NEXT);
+    assert(drew("2026 SEASON COMPLETE") && drew("Final results loading..."));
+    int offSeasonFills = tft.fills;
+    for (int i = 0; i < 25; ++i) {
+        fakeMillis += 1000;
+        updateDisplay(race);
+    }
+    assert(currentDisplayState == STATE_SEASON_NEXT && tft.fills == offSeasonFills);
+
+    // Final results loaded: champions → final race → final standings → next season → champions.
+    finalSeason = 2026;
+    finalRace = race;
+    resultsRound = race.round;
+    resultsSeason = 2026;
+    podiumCount = driverStandingsCount = constructorStandingsCount = 1;
+    strlcpy(driverStandings[0].name, "Test Champion", sizeof(driverStandings[0].name));
+    strlcpy(constructorStandings[0].name, "Test Team", sizeof(constructorStandings[0].name));
+    assert(determinePhase(race) == STATE_SEASON_CHAMPIONS);
+    const DisplayState offSeasonOrder[] = {STATE_SEASON_CHAMPIONS, STATE_POST_RACE_WINNER,
+        STATE_POST_RACE_DRIVERS, STATE_POST_RACE_CONSTRUCTORS, STATE_SEASON_NEXT,
+        STATE_SEASON_CHAMPIONS};
+    tft.labels.clear();
+    for (DisplayState expected : offSeasonOrder) {
+        fakeMillis += POST_RACE_ROTATE_MS;
+        updateDisplay(race);
+        assert(currentDisplayState == expected);
+    }
+    assert(drew("2026 WORLD CHAMPIONS") && drew("Test Champion") && drew("Test Team"));
+    assert(drew("FINAL DRIVER STANDINGS") && drew("FINAL CONSTRUCTOR STANDINGS"));
+    assert(!drew("Results pending..."));  // final race podium belongs to finalRace
+
+    // Next calendar published: 2027 loaded, opener > 7 days out - still 2026's off-season.
+    scheduleSeason = 2027;
+    RaceData opener = makeRace(gp + 90 * 86400L);
+    opener.round = 1;
+    opener.season = 2027;
+    races[0] = races[1] = opener;
+    seasonRaces[0].round = 1;
+    seasonRaces[0].gpTimeUtc = opener.gpTimeUtc;
+    resultsRound = 1;                    // same round number, other season
+    assert(!hasResultsFor(opener));
+    resultsRound = race.round;
+    fakeUtc = opener.firstSessionUtc - 8 * 86400L;
+    assert(offSeasonYear() == 2026);
+    assert(determinePhase(races[1]) == STATE_SEASON_CHAMPIONS);
+    tft.labels.clear();
+    drawSeasonNext(2026);
+    assert(drew("2027 SEASON - 1 RACES") && drew("8") && drew("DAYS TO FIRST PRACTICE"));
+
+    // Opener's race week begins: normal race-week rotation takes over.
+    fakeUtc = opener.firstSessionUtc - 7 * 86400L;
+    assert(offSeasonYear() == 0);
+    assert(determinePhase(races[1]) == STATE_RACE_WEEK_COUNTDOWN);
+    updateDisplay(races[1]);
+    assert(currentDisplayState == STATE_RACE_WEEK_COUNTDOWN);
+    seasonCount = 0;
+
     // Real framebuffer composition: clipped edges, cadence, byte-order restore,
     // no leftover car/smoke, single completion, and uint32 millis wraparound.
     TFT_eSPI frame;
@@ -215,6 +288,6 @@ int main(int argc, char** argv) {
     assert(animation.update(frame, start + ON_NOW_ANIMATION_MS));
     assert(!animation.update(frame, start + ON_NOW_ANIMATION_MS + 1));
     std::cout << "PASS: GP timing, midnight, redraws, completion, phase change, "
-                 "normal rotation, late start, startup transitions, frame composition "
+                 "normal rotation, late start, startup transitions, off-season, frame composition "
                  "and millis wraparound\n";
 }

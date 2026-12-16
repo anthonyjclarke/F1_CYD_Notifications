@@ -23,7 +23,9 @@ enum DisplayState : uint8_t {
     STATE_POST_RACE_WINNER,         // Race winner / podium
     STATE_POST_RACE_DRIVERS,        // Driver standings
     STATE_POST_RACE_CONSTRUCTORS,   // Constructor standings
-    STATE_POST_RACE_NEXT_RACE       // Countdown to next race
+    STATE_POST_RACE_NEXT_RACE,      // Countdown to next race
+    STATE_SEASON_CHAMPIONS,         // Off-season: drivers' + constructors' champions
+    STATE_SEASON_NEXT               // Off-season: next season opener, or "calendar not published"
 };
 
 // --- Notification Bitmask ---
@@ -47,6 +49,7 @@ struct SessionInfo {
 struct RaceData {
     char name[32];
     char location[32];
+    uint16_t season;      // Schedule year this race belongs to
     uint8_t round;
     bool isSprint;
     uint8_t sessionCount;
@@ -80,6 +83,9 @@ struct AppConfig {
     uint8_t notificationBits;     // Bitmask of sent notifications for current round
     time_t notifiedGpUtc;         // GP time of the race notificationBits belong to
     time_t resultsNotifiedGpUtc;  // GP time of the last race whose results were sent (-1 = unknown, old config)
+    uint16_t season;              // Active schedule year (advances when next year's calendar is published)
+    uint16_t seasonEndNotified;   // Last season whose end-of-season summary was sent
+    uint16_t calendarNotified;    // Last season whose "calendar published" message was sent
     bool telegramEnabled;
 };
 
@@ -94,5 +100,8 @@ inline void setDefaultConfig(AppConfig& cfg) {
     cfg.notificationBits = 0;
     cfg.notifiedGpUtc = 0;
     cfg.resultsNotifiedGpUtc = 0;
+    cfg.season = DEFAULT_SEASON;
+    cfg.seasonEndNotified = 0;
+    cfg.calendarNotified = DEFAULT_SEASON;  // the default season's calendar is not news
     cfg.telegramEnabled = false;
 }

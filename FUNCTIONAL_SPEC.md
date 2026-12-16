@@ -21,20 +21,21 @@ On boot, the firmware performs this sequence:
 5. Initialize RGB status LED (active-low).
 6. Mount LittleFS and load config from `/config.json` (or defaults if missing/invalid).
 7. Apply configured brightness.
-8. Connect Wi-Fi via WiFiManager captive portal (`F1-Display`, timeout from `WIFI_TIMEOUT_SEC`). Reboots on failure.
+8. Enable Wi-Fi RF and load or generate a unique administrator password in NVS. Connect Wi-Fi via WiFiManager (`F1-Display`, timeout from `WIFI_TIMEOUT_SEC`), protecting the setup AP with that password and showing it locally when the portal is active. The portal accepts Wi-Fi and timezone; Telegram is configured through authenticated Settings. Reboots on connection failure.
 9. Sync NTP/timezone (`initTime`).
 10. Fetch F1 schedule from network; fallback to cached schedule from `/races.json`.
 11. Report Telegram enablement (sends use stateless HTTPS; no client initialization).
 12. Start Async web server + ElegantOTA.
-13. Clear the status LED and show the title and credits intro after all boot data fetches: `F1 CYD Notifications` and firmware version above the existing car-and-smoke strip; creator Anthony Clarke and data sources sportstimes / Jolpica below it. Play one `ON_NOW_ANIMATION_MS` pass (4.2 seconds) before entering the normal display phase automatically.
+13. Clear the status LED. On first administrator setup, show the local credentials for 20 seconds, then show the title and credits intro after all boot data fetches: `F1 CYD Notifications` and firmware version above the existing car-and-smoke strip; creator Anthony Clarke and data sources sportstimes / Jolpica below it. Play one `ON_NOW_ANIMATION_MS` pass (4.2 seconds) before entering the normal display phase automatically.
 
 The intro renders cooperatively in the main loop using the existing animation cadence and scanline buffer. Serial Improv, time maintenance, screenshots and OTA continue to be serviced; synchronous runtime network jobs wait until the intro ends. Normal rotation starts with a full redraw and a fresh interval. A live session then receives its own complete animation pass. The existing Wi-Fi/IP splash and boot status messages remain before the intro.
 
 Improv serial provisioning uses a fixed 128-byte receive buffer and accepts RPC payloads of 2–118 bytes. Nested Wi-Fi settings require a 1–32-byte SSID and 0–64-byte password, exact lengths and no embedded NULs. Invalid lengths/checksums are rejected before dispatch. A partial frame expires after a one-second gap between serviced bytes; later requests can start a fresh frame. Existing installer newline and consecutive-reply patches remain active. Wi-Fi connection attempts and scans are still synchronous.
 
 ### 2.2 Data Sources and Race Model
-- Schedule source: `https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/2026.json`
-- Results/standings source: `https://api.jolpi.ca/ergast/f1/2026`
+- Schedule source: `https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/<year>.json`
+- Results/standings source: `https://api.jolpi.ca/ergast/f1/<year>`
+- `<year>` is the active season (`season` in `/config.json`, default `DEFAULT_SEASON`).
 
 Schedule parse behavior:
 - Loads race fields: name, location, round, slug, sessions.
@@ -43,6 +44,8 @@ Schedule parse behavior:
 - Builds compact upcoming race list (up to 25 rounds) for web season table.
 - If the current race's GP has finished (start + 2 h) and the next race is already within the countdown window, advances the current anchor to support combined race-week + previous-results rotation. The cached schedule is re-parsed when the GP finishes so this happens straight away.
 - After a boot on the saved fallback clock, the schedule is re-parsed once NTP syncs.
+- If every GP has run, the last race stays current and the season is complete.
+- Next season: once the active season is complete, its final results are loaded and (with Telegram on) the summary is sent — or 3 days after the final GP — the device requests `<year + 1>.json` every 6 hours. A 404 means not yet published. A file whose first race has a GP time becomes the active season: it is cached, parsed and saved to `/config.json`.
 
 Session modeling:
 - Supports FP1/FP2/FP3, Sprint Qualifying, Sprint, Qualifying, Race.
@@ -54,6 +57,7 @@ Display phases:
 - `IDLE`: outside race week, shows countdown to first session.
 - `RACE_WEEK_*`: starts when first session is within 7 days.
 - `POST_RACE_*`: starts at the nominal GP finish (start + 2 hours); expires `POST_RACE_DAYS` days after GP start.
+- `SEASON_*` (off-season): from the final GP's nominal finish until the next season's opener is within 7 days. Takes priority over the phases above.
 
 Display states:
 - Countdown
@@ -63,10 +67,13 @@ Display states:
 - Driver standings
 - Constructor standings
 - Next race countdown in pure post-race rotation
+- World Champions (driver and constructor champion, points, wins)
+- Next season: "calendar not yet published", or days to the opener's first practice
 
 Rotation behavior:
 - Race week states rotate every 8s.
 - Post-race states rotate every 10s.
+- Off-season with final results loaded rotates every 10s: World Champions → final race result → final driver standings → final constructor standings → next season. Without final results only the next-season screen shows; it redraws only when its day count changes.
 - Countdown digits refresh every 1s with partial redraw to reduce flicker.
 - During active F1 sessions (FP1, FP2, FP3, Qualifying, Sprint Qualifying, Sprint, Race), countdown automatically switches to the "On Now" display. A 70 × 28 car accelerates left to right with trailing smoke, then advances to event details after `ON_NOW_ANIMATION_MS` (4.2 seconds). It repeats on the next live-countdown visit. Frames are serviced by the main loop at up to 25 fps, without animation delays or heap allocation; synchronous network jobs can still pause rendering.
 - Startup and live-session animation share the same car asset, with bright red bodywork, yellow detailing and contrasting wheel/helmet details for visibility on black.
@@ -83,7 +90,7 @@ Rotation behavior:
 ### 2.5 Telegram Notification Logic
 Telegram is active only if:
 - `telegramEnabled == true`
-- bot token configured and bot initialized
+- bot token configured
 - chat ID configured
 - `telegramEnabled` is derived from both token and chat ID being non-empty.
 
@@ -91,18 +98,21 @@ Notification types:
 - Race-week message (first notification check during race-week window).
 - Pre-session messages (1 hour before): Qualifying, Sprint Qualifying, Sprint, Race.
 - Results message after post-race data becomes available.
+- End-of-season summary: final race winner, World Champion, top three drivers and constructors, and the next calendar if already published.
+- Next season calendar published: race and sprint count, opener and finale dates.
 - Web UI test message via `POST /api/telegram/test`.
 - Last-message resend via `POST /api/telegram/resend`.
 
 Credential update behavior:
 - `POST /api/config` detects token/chat changes.
 - If both fields are configured, it queues a confirmation test message, sent from `loop()`.
-- If Telegram is no longer configured, it clears the running bot instance.
+- If Telegram is no longer configured, sends stop (there is no running client to clear).
 
 Deduplication/state:
 - Per-race bitmask (`notificationBits`) prevents duplicates; each bit is saved to `/config.json` straight after its message is sent.
 - Bitmask belongs to the race whose GP time is `notifiedGpUtc` (`notGp`); it resets only when a later race becomes current.
 - The results message is tracked separately by the GP time of the race it was for (`resGp`), so previous-race results sent in the combined window don't suppress the current race's.
+- The end-of-season summary and calendar message are tracked by year (`seasonEnd`, `calYear`). Configs without `calYear` treat their saved season as already announced.
 - No notifications are sent until NTP has synced (`ntpHasSynced()`).
 - Each send is one HTTPS POST with `parse_mode=Markdown`; an HTTP 400 is resent once as plain text.
 - The last successfully sent Telegram message is persisted separately at `/telegram_last.txt`.
@@ -114,6 +124,10 @@ Deduplication/state:
 - Polling stops when:
   - all post-race data fetches succeed, or
   - GP + `RESULTS_GIVE_UP_SEC` is exceeded.
+
+Off-season instead (`checkResultsPolling()` stands down):
+- After the final GP + 3 hours (or on boot), fetch that season's final race by round number, then driver and constructor standings, which must be after that round. Retry every 30 minutes.
+- Once the next season is loaded, the previous season is fetched as Jolpica's `last` race.
 
 Fetched post-race datasets:
 - Race result top `MAX_PODIUM` for race round.
@@ -127,17 +141,24 @@ Server:
 - Root UI is embedded in firmware (`INDEX_HTML` in PROGMEM).
 - ElegantOTA mounted at `/update`.
 
+Schedule viewing is public; settings, diagnostics, screenshots, Telegram actions and OTA require username `admin` and the device-unique password. An early handler guard runs at header completion before body/upload callbacks, with ElegantOTA native authentication enabled too. Protected mutations and OTA start require same-origin evidence or the explicit non-browser request marker. Transfer-encoded bodies are rejected; declared bodies are bounded to 2,048 bytes for management or 2 MiB for OTA. See `docs/ADMIN_ACCESS.md` for exact policy and verification limits.
+
+BOOT press/release reveals the password locally for 20 seconds. Holding BOOT for five seconds arms recovery; release resets only `f1-admin/password` in NVS and restarts. Stored Wi-Fi, firmware settings and notification history are preserved. The password is immutable while the server runs, and management access stays closed if it cannot be durably stored. Every TFT capture path is blocked while credentials are visible.
+
 Endpoints:
 - `GET /` web UI.
+- `GET /favicon.ico` empty public icon response.
+- `GET /api/info` minimal public firmware/time status for schedule viewers.
+- `GET /api/admin` authenticated access probe for management tabs.
 - `GET /logo.raw` RGB565 F1 logo bytes.
 - `GET /api/config` current config JSON.
 - `POST /api/config` update timezone, NTP, Telegram credentials, brightness; saves config; applies brightness; a changed timezone/NTP server is applied by the main loop (no NTP wait); queues a Telegram confirmation message when credentials change (`telegramTestQueued`).
 - `GET /api/telegram/status` Telegram configured, saved last message, `pending` and `lastResult` (-1 none, 0 failed, 1 sent) of the queued web request.
 - `POST /api/telegram/test` queue a Telegram verification message (`202`).
 - `POST /api/telegram/resend` queue a resend of the last successfully sent Telegram message (`202`).
-- `GET /api/status` heap, uptime, IP, LDR, plus the Hardware & Diagnostics fields: firmware version, build time, running partition, Arduino core / IDF, board, chip, flash size, device name, MAC, SD state, WiFi SSID/RSSI, NTP sync state and server, local time, last reset reason, minimum heap / largest block, LittleFS usage, current race and cached results round.
+- `GET /api/status` heap, uptime, IP, LDR, plus the Hardware & Diagnostics fields: firmware version, build time, running partition, Arduino core / IDF, board, chip, flash size, device name, MAC, SD state, WiFi SSID/RSSI, NTP sync state and server, local time, last reset reason, minimum heap / largest block, LittleFS usage, current race, cached results round, active `season` and `offSeason` year (0 in season).
 - `GET /api/schedule` current race sessions with local day/time and UTC.
-- `GET /api/races` compact season list (every round, past and future).
+- `GET /api/races` compact season list (every round, past and future), with `season` and `standingsSeason`.
 - `GET /api/debug` get runtime debug level.
 - `POST /api/debug` set runtime debug level (0-4).
 - `POST /api/screenshot` queue screenshot capture (SD or RAM depending on SD availability).
@@ -145,9 +166,9 @@ Endpoints:
 - `GET /api/screenshot/download?file=<name>` download named BMP from SD.
 - `GET /api/screenshot/download?ram=1` download RAM-captured BMP.
 
-Schedule tab, 2026 season panel:
+Schedule tab, season panel (titled with the active year):
 - Four tabs: Calendar (upcoming rounds), Completed races (with winner), Driver standings, Constructor standings.
-- Winners and standings are fetched by the browser directly from Jolpica (`/2026/results/1.json`, `/2026/driverStandings.json`, `/2026/constructorStandings.json`; CORS-enabled). The device makes no request for them.
+- Winners and standings are fetched by the browser directly from Jolpica (`/<year>/results/1.json`, `/<year>/driverStandings.json`, `/<year>/constructorStandings.json`; CORS-enabled). Standings use `standingsSeason`: the season just completed until the new one starts. The device makes no request for them.
 - Standings tables list the full field (position, name, team, wins, points) with a footnote giving the round they are after; they reload on Refresh. A failed fetch shows "Load failed" in that table only.
 
 ### 2.8 Screenshot Capture
@@ -169,6 +190,7 @@ Schedule tab, 2026 season panel:
 - Target board: ESP32 dev profile for CYD ESP32-2432S028R.
 - Display: ILI9341 320x240 landscape.
 - Touch input is unused; touch initialization, polling, calibration and build flags are removed.
+- BOOT button: GPIO0, sampled after firmware startup for administrator reveal/recovery.
 - LED: onboard RGB, active-low.
 - Storage: LittleFS (`min_spiffs.csv` partition).
 
@@ -181,6 +203,7 @@ Schedule tab, 2026 season panel:
 - Notification check: every 60s.
 - Schedule refresh: every 24h.
 - Results polling: every 30m during active polling window.
+- Next-season calendar check: every 6h once the season is complete.
 - Brightness check: every 10s.
 - Display countdown refresh: every 1s.
 
@@ -193,13 +216,14 @@ Files:
 - `/results.json`: helper functions exist; currently not used by active flows.
 
 Config keys in `/config.json`:
-- `tz`, `ntp`, `bot`, `chat`, `bright`, `notRound`, `notBits`, `tgOn`.
+- `tz`, `ntp`, `bot`, `chat`, `bright`, `notRound`, `notBits`, `notGp`, `resGp`, `season`, `seasonEnd`, `calYear`, `tgOn`.
 
 Defaults when config missing/invalid:
 - Timezone `Europe/London`
 - NTP `pool.ntp.org`
 - Brightness `128`
 - Telegram disabled
+- Season `DEFAULT_SEASON`
 
 ### 3.5 Failure and Recovery Behavior
 - Wi-Fi auto-connect failure -> device restart.
@@ -218,11 +242,10 @@ Defaults when config missing/invalid:
 - GitHub schedule fetch uses HTTPS with certificate verification disabled (`setInsecure()`).
 - Telegram client uses HTTPS with certificate verification disabled (`setInsecure()`).
 - Jolpica API calls use HTTPS with certificate verification disabled (`setInsecure()`).
-- Web UI and APIs are unauthenticated on local network.
-- OTA update endpoint is exposed through ElegantOTA default integration.
+- Schedule viewing is public; management APIs and ElegantOTA require the device administrator password over local HTTP (see section 2.7 and `docs/ADMIN_ACCESS.md`).
 
 ### 3.8 Known Functional Gaps
-- Season year is hardcoded to 2026 in schedule/results URLs.
+- No dedicated display state when there is neither a fetched nor a cached schedule.
 - WiFiManager captures timezone/bot/chat only; NTP server and brightness are adjusted via web UI/config file.
 
 ## 4. Acceptance Checklist (As Implemented)
@@ -232,6 +255,7 @@ Defaults when config missing/invalid:
 - Device persists user config and notification bitmask.
 - Web UI can read/update config and show live status/schedule data.
 - Web UI shows the season calendar, completed races with winners, and driver and constructor standings.
+- After the final GP the device shows the champions/final-standings rotation, sends one end-of-season summary, and moves to the next season when its calendar is published.
 - Web UI can test Telegram credentials and resend the last successfully sent Telegram message.
 - Debug level can be changed at runtime.
 - OTA endpoint is reachable on local network.

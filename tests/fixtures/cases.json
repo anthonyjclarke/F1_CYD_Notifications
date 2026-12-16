@@ -157,8 +157,6 @@
         "at": "2026-03-18T14:00:00Z",
         "utc_offset_seconds": 0,
         "current_index": 0,
-        "expected_phase": "STATE_RACE_WEEK_COUNTDOWN",
-        "known_finding": "Expired local date clamps to zero and appears as race week",
-        "intended_phase": "STATE_SEASON_COMPLETE"
+        "expected_phase": "STATE_SEASON_NEXT"
     }
 ]

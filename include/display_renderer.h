@@ -83,6 +83,32 @@ void drawStartupScreen() {
 
 // --- Schedule Table ---
 
+// Local-only access screen. The caller suppresses every screenshot path before
+// drawing and clears the entire TFT before allowing screenshots again.
+void drawAdminAccessScreen(const char* password, bool durable, bool resetPending = false) {
+    tft.fillScreen(COLOR_BG);
+    tft.fillRect(0, 0, SCREEN_WIDTH, 24, COLOR_F1_RED);
+    tft.setTextDatum(MC_DATUM);
+    tft.setFreeFont(&FreeSansBold9pt7b);
+    tft.setTextColor(COLOR_TEXT);
+    tft.drawString(durable ? "DEVICE ACCESS" : "ADMIN STORAGE ERROR", SCREEN_WIDTH / 2, 12);
+    tft.setFreeFont(&FreeSans9pt7b);
+    tft.drawString(durable ? "Username: " ADMIN_USERNAME : "Password could not be saved", SCREEN_WIDTH / 2, 44);
+    tft.drawString("Password (join both lines)", SCREEN_WIDTH / 2, 70);
+    char first[17], second[17];
+    snprintf(first, sizeof(first), "%.16s", password);
+    snprintf(second, sizeof(second), "%.16s", password + 16);
+    tft.setFreeFont(&FreeSansBold12pt7b);
+    tft.setTextColor(COLOR_HIGHLIGHT);
+    tft.drawString(first, SCREEN_WIDTH / 2, 96);
+    tft.drawString(second, SCREEN_WIDTH / 2, 122);
+    tft.setFreeFont(&FreeSans9pt7b);
+    tft.setTextColor(COLOR_TEXT);
+    tft.drawString("Setup WiFi: " WIFI_AP_NAME, SCREEN_WIDTH / 2, 156);
+    tft.drawString("BOOT: show password", SCREEN_WIDTH / 2, 184);
+    tft.drawString(resetPending ? "Release BOOT to reset" : "Hold BOOT 5s: reset password", SCREEN_WIDTH / 2, 208);
+}
+
 void drawScheduleTable(RaceData& race) {
     tft.fillScreen(COLOR_BG);
 
@@ -427,7 +453,7 @@ void drawRaceWinner(RaceData& race) {
 
 // --- Post-Race: Driver Standings ---
 
-void drawDriverStandings() {
+void drawDriverStandings(const char* title = "DRIVER STANDINGS") {
     tft.fillScreen(COLOR_BG);
 
     // Header
@@ -435,7 +461,7 @@ void drawDriverStandings() {
     tft.setTextColor(COLOR_HEADER_TEXT);
     tft.setTextDatum(MC_DATUM);
     tft.setFreeFont(&FreeSansBold9pt7b);
-    tft.drawString("DRIVER STANDINGS", SCREEN_WIDTH / 2, 12);
+    tft.drawString(title, SCREEN_WIDTH / 2, 12);
 
     if (driverStandingsCount == 0) {
         tft.setTextColor(COLOR_GRID);
@@ -499,7 +525,7 @@ void drawDriverStandings() {
 
 // --- Post-Race: Constructor Standings ---
 
-void drawConstructorStandings() {
+void drawConstructorStandings(const char* title = "CONSTRUCTOR STANDINGS") {
     tft.fillScreen(COLOR_BG);
 
     // Header
@@ -507,7 +533,7 @@ void drawConstructorStandings() {
     tft.setTextColor(COLOR_HEADER_TEXT);
     tft.setTextDatum(MC_DATUM);
     tft.setFreeFont(&FreeSansBold9pt7b);
-    tft.drawString("CONSTRUCTOR STANDINGS", SCREEN_WIDTH / 2, 12);
+    tft.drawString(title, SCREEN_WIDTH / 2, 12);
 
     if (constructorStandingsCount == 0) {
         tft.setTextColor(COLOR_GRID);
@@ -554,6 +580,119 @@ void drawConstructorStandings() {
 
         y += rowH;
     }
+}
+
+// --- Off-season: World Champions ---
+
+static void drawHeaderBar(const char* title) {
+    tft.fillRect(0, 0, SCREEN_WIDTH, 24, COLOR_F1_RED);
+    tft.setTextColor(COLOR_HEADER_TEXT);
+    tft.setTextDatum(MC_DATUM);
+    tft.setFreeFont(&FreeSansBold9pt7b);
+    tft.drawString(title, SCREEN_WIDTH / 2, 12);
+}
+
+// One champion block: label, name (12pt, 9pt if too wide), points + wins
+static void drawChampionBlock(int y, const char* label, const StandingEntry& e) {
+    tft.setTextDatum(MC_DATUM);
+    tft.setFreeFont(&FreeSansBold9pt7b);
+    tft.setTextColor(COLOR_HIGHLIGHT);
+    tft.drawString(label, SCREEN_WIDTH / 2, y);
+
+    tft.setFreeFont(&FreeSansBold12pt7b);
+    if (tft.textWidth(e.name) > SCREEN_WIDTH - 10) tft.setFreeFont(&FreeSansBold9pt7b);
+    tft.setTextColor(COLOR_PODIUM_GOLD);
+    tft.drawString(e.name, SCREEN_WIDTH / 2, y + 28);
+
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%u pts - %u %s", e.points, e.wins, e.wins == 1 ? "win" : "wins");
+    tft.setFreeFont(&FreeSans9pt7b);
+    tft.setTextColor(COLOR_SESSION_TEXT);
+    tft.drawString(buf, SCREEN_WIDTH / 2, y + 54);
+}
+
+void drawSeasonChampions(uint16_t year) {
+    tft.fillScreen(COLOR_BG);
+    char title[32];
+    snprintf(title, sizeof(title), "%u WORLD CHAMPIONS", year);
+    drawHeaderBar(title);
+
+    if (driverStandingsCount == 0 || constructorStandingsCount == 0) {
+        tft.setTextColor(COLOR_GRID);
+        tft.setFreeFont(&FreeSans9pt7b);
+        tft.drawString("Final standings pending...", SCREEN_WIDTH / 2, 120);
+        return;
+    }
+
+    drawChampionBlock(42, "DRIVERS' CHAMPION", driverStandings[0]);
+    tft.drawFastHLine(20, 118, SCREEN_WIDTH - 40, COLOR_GRID);
+    drawChampionBlock(136, "CONSTRUCTORS' CHAMPION", constructorStandings[0]);
+
+    if (finalRace.round > 0) {
+        char buf[48];
+        snprintf(buf, sizeof(buf), "Season complete after %u rounds", finalRace.round);
+        tft.setFreeFont(&FreeSans9pt7b);
+        tft.setTextColor(COLOR_GRID);
+        tft.drawString(buf, SCREEN_WIDTH / 2, 224);
+    }
+}
+
+// --- Off-season: next season ---
+// completedYear's successor is loaded once its calendar is published: count down to its
+// opening round. Until then, say it is not out yet. Partial calls redraw on day change only.
+void drawSeasonNext(uint16_t completedYear, bool partialUpdate = false) {
+    static int16_t prevDays = -32768;
+    bool published = scheduleSeason > completedYear && seasonCount > 0 && races[1].firstSessionUtc > 0;
+    int16_t days = published ? daysUntilLocalDate(races[1].firstSessionUtc) : -1;
+    if (partialUpdate && days == prevDays) return;
+    prevDays = days;
+
+    tft.fillScreen(COLOR_BG);
+    char buf[48];
+    constexpr int16_t logoX = (SCREEN_WIDTH - F1_LOGO_WIDTH) / 2;
+
+    if (!published) {
+        snprintf(buf, sizeof(buf), "%u SEASON COMPLETE", completedYear);
+        drawHeaderBar(buf);
+        tft.fillRoundRect(logoX - 5, 40, F1_LOGO_WIDTH + 10, F1_LOGO_HEIGHT + 10, 6, TFT_WHITE);
+        tft.pushImage(logoX, 45, F1_LOGO_WIDTH, F1_LOGO_HEIGHT, f1_logo);
+
+        tft.setTextDatum(MC_DATUM);
+        tft.setFreeFont(&FreeSans12pt7b);
+        tft.setTextColor(COLOR_TEXT);
+        snprintf(buf, sizeof(buf), "%u calendar", completedYear + 1);
+        tft.drawString(buf, SCREEN_WIDTH / 2, 148);
+        tft.drawString("not yet published", SCREEN_WIDTH / 2, 174);
+        tft.setFreeFont(&FreeSans9pt7b);
+        tft.setTextColor(COLOR_SESSION_TEXT);
+        tft.drawString(hasSeasonFinal(completedYear) ? "Checking for it every 6 hours"
+                                                     : "Final results loading...",
+                       SCREEN_WIDTH / 2, 214);
+        return;
+    }
+
+    snprintf(buf, sizeof(buf), "%u SEASON - %u RACES", scheduleSeason, seasonCount);
+    drawHeaderBar(buf);
+
+    tft.setTextDatum(MC_DATUM);
+    tft.setFreeFont(&FreeSans9pt7b);
+    tft.setTextColor(COLOR_TEXT);
+    snprintf(buf, sizeof(buf), "Opener: %s", races[1].name);
+    tft.drawString(buf, SCREEN_WIDTH / 2, 34);
+    formatLocalFullDate(races[1].gpTimeUtc, buf, sizeof(buf));
+    tft.setTextColor(COLOR_SESSION_TEXT);
+    tft.drawString(buf, SCREEN_WIDTH / 2, 50);
+
+    tft.fillRoundRect(logoX - 5, 66, F1_LOGO_WIDTH + 10, F1_LOGO_HEIGHT + 10, 6, TFT_WHITE);
+    tft.pushImage(logoX, 71, F1_LOGO_WIDTH, F1_LOGO_HEIGHT, f1_logo);
+
+    snprintf(buf, sizeof(buf), "%d", days);
+    tft.setFreeFont(&FreeMonoBold24pt7b);
+    tft.setTextColor(COLOR_COUNTDOWN);
+    tft.drawString(buf, SCREEN_WIDTH / 2, 172);
+    tft.setFreeFont(&FreeSans9pt7b);
+    tft.setTextColor(COLOR_SESSION_TEXT);
+    tft.drawString(days == 1 ? "DAY TO FIRST PRACTICE" : "DAYS TO FIRST PRACTICE", SCREEN_WIDTH / 2, 210);
 }
 
 // --- Status message overlay ---

@@ -44,10 +44,14 @@ bool loadConfig(AppConfig& cfg) {
     cfg.notificationBits   = doc["notBits"]  | 0;
     cfg.notifiedGpUtc      = (time_t)(doc["notGp"] | 0L);  // absent in configs from 0.6.2 and earlier
     cfg.resultsNotifiedGpUtc = (time_t)(doc["resGp"] | -1L); // -1: upgraded in checkNotifications()
+    cfg.season             = doc["season"]   | DEFAULT_SEASON;
+    cfg.seasonEndNotified  = doc["seasonEnd"] | 0;
+    // Absent in configs from <= 0.9.x: the season they run is not news, a later one is
+    cfg.calendarNotified   = doc["calYear"]  | cfg.season;
     cfg.telegramEnabled    = strlen(cfg.botToken) > 0 && strlen(cfg.chatId) > 0;
 
-    DBG_INFO("[Config] Loaded: TZ=%s, Telegram=%s, Brightness=%d",
-             cfg.timezone, cfg.telegramEnabled ? "on" : "off", cfg.brightness);
+    DBG_INFO("[Config] Loaded: TZ=%s, Telegram=%s, Brightness=%d, Season=%u",
+             cfg.timezone, cfg.telegramEnabled ? "on" : "off", cfg.brightness, cfg.season);
     return true;
 }
 
@@ -63,6 +67,9 @@ bool saveConfig(const AppConfig& cfg) {
     doc["notBits"]  = cfg.notificationBits;
     doc["notGp"]    = (long)cfg.notifiedGpUtc;
     doc["resGp"]    = (long)cfg.resultsNotifiedGpUtc;
+    doc["season"]   = cfg.season;
+    doc["seasonEnd"] = cfg.seasonEndNotified;
+    doc["calYear"]  = cfg.calendarNotified;
     doc["tgOn"]     = cfg.telegramEnabled;
 
     File f = LittleFS.open(CONFIG_FILE, "w");

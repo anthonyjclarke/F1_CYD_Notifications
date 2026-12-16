@@ -9,7 +9,7 @@
 // #define, not constexpr: display_renderer.h formats it with "%s" and the
 // tooling reads either form. PROJECT_NAME is frozen - Improv reports it and
 // ESP Web Tools offers "Update" only when it matches the manifest name.
-#define FIRMWARE_VERSION    "0.10.0-dev"
+#define FIRMWARE_VERSION    "0.10.0"
 #define PROJECT_NAME        "F1_CYD_Notifications"
 #define PROJECT_DISPLAY_NAME "F1 CYD Notifications"
 #define PROJECT_AUTHOR      "Anthony Clarke"
@@ -28,6 +28,7 @@
 #define PIN_SD_MISO     19    // MicroSD MISO
 #define PIN_SD_SCK      18    // MicroSD SCK
 #define PIN_SHOT_BTN    27    // Optional screenshot button (active LOW)
+#define ADMIN_BUTTON_PIN 0   // BOOT button; press only after the firmware has started
 
 // --- Display ---
 #define SCREEN_WIDTH   320
@@ -42,7 +43,6 @@
 // --- WiFi ---
 #define AP_NAME             "F1-Display"   // setup hotspot; shown by the installer page
 #define WIFI_AP_NAME        AP_NAME
-#define WIFI_AP_PASSWORD    ""
 #define WIFI_TIMEOUT_SEC    0
 #define IP_DISPLAY_MS       4000  // Hold IP address on boot screen after WiFi connects
 #define MDNS_HOSTNAME       "f1"  // Web UI at http://f1.local; also the DHCP hostname (lowercase, no dots)
@@ -59,10 +59,13 @@
 #define TELEGRAM_LAST_FILE  "/telegram_last.txt"
 
 // --- F1 Data URLs ---
+// The season year is a runtime value (config.json "season"): it advances by itself once
+// next year's calendar appears on the schedule feed. %u = season year.
 // Schedule source: https://github.com/sportstimes/f1
-#define SCHEDULE_URL        "https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/2026.json"
+#define SCHEDULE_URL_FMT    "https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/%u.json"
 // Results/standings source: Jolpica F1 API — https://github.com/jolpica/jolpica-f1
-#define JOLPICA_BASE_URL    "https://api.jolpi.ca/ergast/f1/2026"
+#define JOLPICA_URL_FMT     "https://api.jolpi.ca/ergast/f1/%u"
+#define DEFAULT_SEASON      2026        // First boot / config without a "season" key
 
 // --- Timing Constants ---
 #define SCHEDULE_REFRESH_MS     (24UL * 60 * 60 * 1000)  // 24 hours
@@ -79,6 +82,7 @@
 #define WIFI_CHECK_MS           (30UL * 1000)            // WiFi reconnect check interval
 #define TIME_SAVE_MS            (15UL * 60 * 1000)       // Periodic time save to LittleFS
 #define TELEGRAM_TIMEOUT_MS     10000                    // Bot API reply timeout (one attempt per send)
+#define NEXT_SEASON_POLL_MS     (6UL * 60 * 60 * 1000)   // Off-season: check for next year's calendar
 
 // --- Time Validation ---
 // Minimum plausible epoch: 2025-01-01 00:00:00 UTC.
@@ -115,6 +119,16 @@
 
 // --- Web Server ---
 #define WEB_SERVER_PORT      80
+
+// --- Local administrator access ---
+#define ADMIN_USERNAME          "admin"
+#define ADMIN_NVS_NAMESPACE     "f1-admin"
+#define ADMIN_PASSWORD_LENGTH   32   // 16 random bytes encoded as hex
+#define ADMIN_BUTTON_DEBOUNCE_MS 30UL
+#define ADMIN_RESET_HOLD_MS     5000UL
+#define ADMIN_REVEAL_MS         20000UL
+#define ADMIN_MAX_POST_BYTES    2048U
+#define ADMIN_MAX_OTA_BYTES     (2UL * 1024 * 1024)
 
 // --- Screenshot Capture ---
 #define SCREENSHOT_WEB_ENABLED     1

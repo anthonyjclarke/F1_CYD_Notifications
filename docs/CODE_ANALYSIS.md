@@ -46,11 +46,11 @@ The user reports nonfunctional touch and explicitly requests its removal. Touch 
 
 ## Outstanding Findings
 
-### High – Local settings and OTA have no authentication
+### High – Management access changes await hardware qualification
 
-`include/web_server.h`, in `setupWebServer()`, returns the bot token through unauthenticated `GET /api/config`, accepts settings/Telegram actions without authentication, and calls `ElegantOTA.begin(&server)` without credentials. A client that can reach the device can read its bot token, alter configuration, trigger messages or access firmware update endpoints. The captive portal is also configured with an empty AP password.
+P1.2 now implements per-device administrator credentials, header-time protection of management routes and uploads, ElegantOTA native authentication and a password-protected setup AP. Public schedule viewing uses a minimal status endpoint rather than diagnostics. BOOT reveal/reset and screenshot suppression keep credential setup/recovery local. Host tests cover the credential, button and early-guard policy, but native browser/Digest, provisioning, OTA, capture blocking and physical recovery still require device qualification. This finding remains open pending that acceptance; see `docs/ADMIN_ACCESS.md`.
 
-Define and implement the intended local-management trust model, protect secrets and update routes, and add request-origin/CSRF protection where applicable. This is an existing deployment characteristic, not a newly introduced animation behavior.
+`GET /api/config` still returns the Telegram token to authenticated administrators. P1.3 must remove that read, preserve a saved token on blank replacement, add explicit clear and validate fields. The early request guard already rejects mismatched origins and unsupported/oversized bodies. Shared configuration/filesystem ownership remains Phase 2 work. HTTP authentication does not encrypt browser traffic; outbound HTTPS verification is a separate remaining finding below.
 
 ### Medium – HTTPS peer verification is disabled
 
@@ -74,11 +74,11 @@ The new animation itself is cooperative and resumes from elapsed time, so a stal
 
 Give downloads ownership of an immutable snapshot until completion, reject recapture while a buffer is in use, or synchronize buffer replacement and readers. Apply a similar explicit ownership policy to configuration and queues.
 
-### Medium – Expired or absent schedules can look like race week
+### Medium – Absent schedules can look like race week
 
-`daysUntilLocalDate()` in `include/time_utils.h` clamps past dates to zero, while `determinePhase()` uses that value to select race week. After the season ends, `parseSchedule()` retains the final race, so after its post-race window expires the display can return to race-week mode for an expired event. A boot with no schedule likewise lacks a durable no-data display state; a temporary status message is later replaced by normal rendering of empty race data.
+The season-complete part of this finding is resolved in 0.10.0. `offSeasonYear()` in `include/f1_data.h` takes priority in `determinePhase()` once the final GP has run, selecting `STATE_SEASON_CHAMPIONS` / `STATE_SEASON_NEXT`. The next season replaces it when its calendar is published. The `season-expiry` fixture now expects `STATE_SEASON_NEXT`.
 
-Add explicit valid-schedule and season-complete states, and use a signed date delta where phase selection needs to distinguish past from future. Keep countdown formatting's nonnegative behavior separate.
+Still open: `daysUntilLocalDate()` in `include/time_utils.h` clamps past dates to zero, and a boot with no schedule lacks a durable no-data display state. A temporary status message is later replaced by normal rendering of empty race data. Add an explicit valid-schedule state, and use a signed date delta where phase selection needs to distinguish past from future.
 
 ### Medium – Persistence failures are often reported as success
 

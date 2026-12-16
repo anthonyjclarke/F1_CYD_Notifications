@@ -6,7 +6,9 @@ These inputs are synthetic and do not describe the real 2026 calendar. All sessi
 
 Run `python3 tests/host/run_tests.py` from the repository root. The runner adapts valid fixture sessions to `RaceData` and exercises the unchanged production display/time headers with sanitizers. It uses the host timezone stub's fixed offsets; this is not a test of ezTime's DST rules. The explicit current-race index is supplied by the fixture, so these checks do not validate `parseSchedule()` or its race-ownership decisions. `expected_parser_round` records the expectation for a future parser harness.
 
-The no-schedule and season-expiry cases deliberately characterize existing incorrect race-week classification. Their `known_finding` and `intended_phase` fields keep the current result distinct from the intended Phase 3 behavior. A passing baseline suite does not resolve either finding.
+`standard.json` has a later second round, so its post-race cases stay mid-season; once the last GP of a schedule has run, the display is off-season instead. `season_complete.json` covers that: with no final results loaded it expects `STATE_SEASON_NEXT`.
+
+The no-schedule case deliberately characterizes existing incorrect race-week classification. Its `known_finding` and `intended_phase` fields keep the current result distinct from the intended Phase 3 behavior. A passing baseline suite does not resolve that finding.
 
 ---
 

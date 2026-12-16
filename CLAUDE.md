@@ -1,6 +1,6 @@
 # Project: F1 CYD Notifications
 
-F1 race schedule display and Telegram notification system for ESP32-2432S028R. Fetches 2026 schedule from sportstimes GitHub JSON and post-race results from Jolpica API. Cycles through countdown, event details, and session schedule during race week; post-race screens (winner, standings) for 3 days after GP. Sends Telegram notifications for race week start, key sessions, and results. Current version 0.9.0.
+F1 race schedule display and Telegram notification system for ESP32-2432S028R. Fetches the active season's schedule from sportstimes GitHub JSON and post-race results from Jolpica API. Cycles through countdown, event details, and session schedule during race week; post-race screens (winner, standings) for 3 days after GP. After the final GP: off-season champions/final-standings rotation, an end-of-season Telegram summary, and polling for next year's calendar. Sends Telegram notifications for race week start, key sessions, and results. Current version 0.10.0.
 
 ## Hardware
 - **MCU**: ESP32-2432S028R (2.8" Cheap Yellow Display)
@@ -32,17 +32,18 @@ F1 race schedule display and Telegram notification system for ESP32-2432S028R. F
 - ezTime 0.8.3
 
 ## Configuration Files (LittleFS)
-- `/config.json` — timezone, NTP server, Telegram token/chat ID, brightness (loaded on boot, editable via web UI)
+- `/config.json` — timezone, NTP server, Telegram token/chat ID, brightness (loaded on boot, editable via web UI); `season` (active year), `seasonEnd`/`calYear` (season summary / calendar message sent)
 - `/races.json` — cached schedule JSON (offline fallback)
 - `/lasttime.json` — last-known-good UTC epoch (applied if NTP fails on boot; saved periodically and on sync)
 - `/telegram_last.txt` — last successfully sent Telegram message for Web UI resend
 - `/results.json` — defined but unused
 - Notifications: per-round sent bitmask persisted (not re-sent across reboots)
+- NVS namespace `f1-admin`, key `password` — administrator password; BOOT long-press deletes only this key
 
 ## Architecture Notes
 - **Display state machine** (`determinePhase()`): Maps time vs race timestamps to three modes: idle (single countdown), race-week (8s rotation: COUNTDOWN→EVENT_DETAILS→SCHEDULE; adds WINNER→DRIVERS→CONSTRUCTORS if results cached), post-race (10s rotation: WINNER→DRIVERS→CONSTRUCTORS→NEXT_RACE for 3 days). Respects `FORCE_POST_RACE_TEST_DISPLAYS` compile flag to bypass time logic.
 - **Anti-flicker countdown**: `displayPartialUpdate` flag. Partial updates (1s ticks) erase only digit region; state transitions full redraw. `static int16_t _prevCountdownDays` and `static bool _prevOnNow` force redraws at day boundary or isOnNow transition. During live sessions, switches to "On Now" display (red header, F1 car PROGMEM image, countdown).
-- **Session-aware countdown** (`CountdownTarget` struct + `getCountdownTarget(race)`): Walks sessions to find next/current target. If a session is running, returns it; if a session-day has a future session, returns that; else falls back to next race in `upcomingRaces[]`. Session durations: FP 60 min, Sprint Qualifying 30 min, Sprint 90 min, Qualifying 60 min, GP 120 min. `isOnNow = true` when now is within session window.
+- **Session-aware countdown** (`CountdownTarget` struct + `getCountdownTarget(race)`): Walks sessions to find next/current target. If a session is running, returns it; if a session-day has a future session, returns that; else falls back to next race in `seasonRaces[]`. Session durations: FP 60 min, Sprint Qualifying 30 min, Sprint 90 min, Qualifying 60 min, GP 120 min. `isOnNow = true` when now is within session window.
 - **Persistent time / NTP fallback**: `initTime()` tries NTP first; saves epoch to `/lasttime.json` on success. On NTP timeout, loads saved epoch if `> MIN_PLAUSIBLE_EPOCH` (2025-01-01 UTC). `ntpHasSynced()` detects a real sync (ezTime `setTime()` also stamps `lastNtpUpdateTime()`, so compare against the fallback stamp – never `timeStatus()`). Time also saved every 15 min during runtime.
 - **WiFi reconnect**: `checkWiFiReconnect()` polls `WiFi.status()` every 30s. On drop → `WiFi.reconnect()`. On reconnect → `resyncNTP()` (sets 1s interval, fires `events()`, restores 1h interval) without blocking loop.
 - **Timezone-correct day counting** (`daysUntilLocalDate(targetUtc)`): Converts now and target to local civil dates using Gregorian day numbers, diffs to avoid DST/midnight issues. All `myTZ.tzTime()` calls use `UTC_TIME` flag. `nowUTC()` returns `::now()` (TimeLib epoch).
@@ -51,7 +52,8 @@ F1 race schedule display and Telegram notification system for ESP32-2432S028R. F
 - **Standings display**: `STANDINGS_TOP_N=8` controls fetch limit and renderer loop for driver/constructor standings. Both fetch functions pass `?limit=STANDINGS_TOP_N` to API.
 - **Race pointers**: `getPrevRace()=races[0]`, `getCurrentRace()=races[1]`, `getNextRace()=races[2]`. `parseSchedule()` loads prev/current/next around `nextIdx`. Overlap check: once `nextIdx`'s GP has finished (start + 2 h) and `nextIdx+1` is within 7 days, advances `nextIdx` to enable combined rotation (results+race-week). Never advance before the GP has run – back-to-back weekends would lose that race's reminders.
 - **Post-race schedule updates** (`checkPostRaceExpiry()`): Re-parses the cached schedule when the current GP finishes (starts the combined rotation), and calls `fetchSchedule()` when the post-race window ends. `checkNtpRecovery()` re-parses once NTP syncs after a fallback-clock boot.
-- **Results ownership**: Podium/standings belong to `resultsRound`; always test `hasResultsFor(race)`, never just `podiumCount` – stale data from the previous race stays in memory.
+- **Results ownership**: Podium/standings belong to `resultsRound` + `resultsSeason`; always test `hasResultsFor(race)`, never just `podiumCount` – stale data from the previous race (or season) stays in memory.
+- **Season / off-season**: Year is runtime (`scheduleSeason` ← config `season`); never hardcode it in URLs. `offSeasonYear()` ≠ 0 after the loaded season's last GP, or while a newly loaded season is >7 days from its opener; it owns the display (`STATE_SEASON_*`) and results (`checkSeasonFinalPolling()`), and `checkResultsPolling()` stands down. Final data is `finalSeason`/`finalRace`. The next-year probe waits for the final results + season summary (or 3 days), because after the switch the old season reloads via Jolpica `last`, which must already be the finale.
 - **Screenshot** (HSPI @ 8 MHz): `tft.readRect()` in 16-row chunks, BMP written bottom-up with byte-swap. Request-queue model; web/button queues, main loop executes. Filenames: `/shots/shot_YYYYMMDD_HHMMSS.bmp` (user TZ after sync) or `/shots/shot_unsynced_XXXXXX.bmp` before sync. Polls `/api/screenshot/status` (250 ms, 10s max) until `busy` clears.
 - **PROGMEM image transparency gotcha**: TFT_eSPI `pushImage` with transparency key on ESP32 SPI is unreliable. For images on black background, set pixels to `0x0000`, call `pushImage` without transparency key, and `fillRect(COLOR_BG)` before to clear region.
 - **Non-blocking timing**: All periodic tasks use `millis()` — no `delay()` in loop.
@@ -68,7 +70,7 @@ F1 race schedule display and Telegram notification system for ESP32-2432S028R. F
 
 ## Known Quirks
 - Timezones: `applyTimezone()` uses the built-in POSIX table (`TIMEZONE_POSIX`) via `setPosix()`. Never rely on ezTime `setLocation()` – its `timezoned.rop.nl` lookup times out and serves stale rules; it is only the fallback for unknown names. A zone added to the web UI dropdown must be added to the table. `GMT±N` = UTC±N (not Etc/ sign).
-- Results not cached across reboots (cacheResults() never called).
+- Results not cached across reboots (cacheResults() never called); off-season final results are re-fetched on boot.
 - `track_images.h` and `web_about.h` are unused scaffold, moved to `archive/` — not `#include`d anywhere. The web UI "About" section is hand-inlined in `web_server.h`; edit it there, not in the archived `web_about.h`.
 - mDNS name and DHCP hostname are both `MDNS_HOSTNAME` (compile-time); two devices on one LAN need different values or `.local` resolution conflicts.
 - NTP server is not exposed in the WiFiManager captive portal (`wifi_setup.h` only adds timezone/bot token/chat ID params) — only configurable via web UI after first connect.

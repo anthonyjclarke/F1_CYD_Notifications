@@ -17,6 +17,7 @@
 static RaceData races[MAX_RACES];       // prev, current, next
 static uint8_t currentRaceIdx = 1;      // Index into races[] for current/next race
 static uint8_t totalRacesLoaded = 0;
+static uint16_t scheduleSeason = DEFAULT_SEASON;  // Year of the loaded schedule (from config.json)
 
 // --- Compact full-season race list (all rounds, past and future, populated by parseSchedule) ---
 struct SeasonRace {
@@ -37,11 +38,21 @@ static uint8_t podiumCount = 0;
 static uint8_t driverStandingsCount = 0;
 static uint8_t constructorStandingsCount = 0;
 static uint8_t resultsRound = 0;        // Round the podium/standings were fetched for (0 = none)
+static uint16_t resultsSeason = 0;      // Season of resultsRound - round numbers repeat every year
+
+// --- End-of-season data: podium/standings above hold the FINAL results of finalSeason ---
+static uint16_t finalSeason = 0;        // 0 = final results not loaded
+static RaceData finalRace;              // Name/round of finalSeason's last race (winner screen)
 
 // True if the podium in memory belongs to this race. A bare "results available" flag
 // stayed true after the next race took over, so that race's results were never polled.
 bool hasResultsFor(const RaceData& race) {
-    return resultsRound != 0 && resultsRound == race.round && podiumCount > 0;
+    return resultsRound != 0 && resultsRound == race.round &&
+           resultsSeason == race.season && podiumCount > 0;
+}
+
+bool hasSeasonFinal(uint16_t year) {
+    return year != 0 && finalSeason == year;
 }
 
 // GP start + nominal race duration: the point a GP counts as run
@@ -183,6 +194,7 @@ bool parseSchedule(const String& json) {
         strlcpy(rd.name,     race["name"]     | "Unknown", sizeof(rd.name));
         strlcpy(rd.location, race["location"] | "",        sizeof(rd.location));
         rd.round = race["round"] | 0;
+        rd.season = scheduleSeason;
 
         JsonObjectConst sessions = race["sessions"].as<JsonObjectConst>();
         rd.isSprint = !sessions["sprint"].isNull();
@@ -262,35 +274,101 @@ bool parseSchedule(const String& json) {
         ur.gpTimeUtc = parseISO8601(upcomingSessions["gp"]);
         seasonCount++;
     }
-    DBG_INFO("[F1] Season races: %d (next: R%d)", seasonCount,
+    DBG_INFO("[F1] %u season races: %d (next: R%d)", scheduleSeason, seasonCount,
              racesArr[nextIdx]["round"].as<int>());
     return true;
 }
 
-// Fetch schedule from GitHub
-bool fetchSchedule() {
-    DBG_INFO("[F1] Fetching schedule from GitHub...");
+// --- Season state ---
+
+// True once the loaded season's final GP has run
+bool scheduleSeasonFinished() {
+    return seasonCount > 0 &&
+           nowUTC() >= gpFinishedUtc(seasonRaces[seasonCount - 1].gpTimeUtc);
+}
+
+// Off-season: the year whose final results the display shows, 0 when in season.
+// Either the loaded season is over (next calendar not out yet), or the next season is
+// loaded but its first race week hasn't begun - then the previous year is shown.
+uint16_t offSeasonYear() {
+    if (seasonCount == 0) return 0;
+    if (scheduleSeasonFinished()) return scheduleSeason;
+    if (races[1].round == seasonRaces[0].round && races[1].firstSessionUtc > 0 &&
+        daysUntilLocalDate(races[1].firstSessionUtc) > COUNTDOWN_WEEK_DAYS) {
+        return scheduleSeason - 1;
+    }
+    return 0;
+}
+
+// GET a season's schedule JSON. Returns the HTTP code (404 = not published yet).
+static int downloadSchedule(uint16_t year, String& json) {
+    char url[96];
+    snprintf(url, sizeof(url), SCHEDULE_URL_FMT, year);
     WiFiClientSecure client;
     client.setInsecure();  // Skip cert verification for GitHub raw
 
     HTTPClient http;
-    http.begin(client, SCHEDULE_URL);
+    http.begin(client, url);
     http.setTimeout(15000);
     int code = http.GET();
+    if (code == 200) json = http.getString();
+    http.end();
+    return code;
+}
 
+// Fetch schedule from GitHub
+bool fetchSchedule() {
+    DBG_INFO("[F1] Fetching %u schedule from GitHub...", scheduleSeason);
+    String json;
+    int code = downloadSchedule(scheduleSeason, json);
     if (code != 200) {
         DBG_WARN("[F1] Schedule fetch HTTP %d", code);
-        http.end();
         return false;
     }
-
-    String json = http.getString();
-    http.end();
     DBG_INFO("[F1] Schedule received (%d bytes)", json.length());
 
     // Cache and parse
     cacheSchedule(json);
     return parseSchedule(json);
+}
+
+// Off-season: look for next year's calendar on the feed. When it is there (and has GP
+// times), it becomes the loaded schedule and the cache. The caller persists the season.
+bool fetchNextSeasonSchedule() {
+    uint16_t next = scheduleSeason + 1;
+    DBG_INFO("[F1] Checking for the %u calendar...", next);
+    String json;
+    int code = downloadSchedule(next, json);
+    if (code == 404) {
+        DBG_INFO("[F1] %u calendar not published yet", next);
+        return false;
+    }
+    if (code != 200) {
+        DBG_WARN("[F1] %u calendar check HTTP %d", next, code);
+        return false;
+    }
+
+    // Validate before switching: a placeholder file without GP times must not replace
+    // a good schedule (parseSchedule only rejects unparsable or empty feeds).
+    JsonDocument filter;
+    filter["races"][0]["sessions"]["gp"] = true;
+    JsonDocument doc;
+    if (deserializeJson(doc, json, DeserializationOption::Filter(filter)) ||
+        doc["races"].size() == 0 ||
+        parseISO8601(doc["races"][0]["sessions"]["gp"] | (const char*)nullptr) == 0) {
+        DBG_WARN("[F1] %u calendar present but has no GP times yet", next);
+        return false;
+    }
+
+    uint16_t prev = scheduleSeason;
+    scheduleSeason = next;
+    if (!parseSchedule(json)) {
+        scheduleSeason = prev;
+        return false;
+    }
+    cacheSchedule(json);
+    DBG_INFO("[F1] %u calendar published - %d races, now the active season", next, seasonCount);
+    return true;
 }
 
 // Load schedule from cache
@@ -304,14 +382,20 @@ bool loadScheduleFromCache() {
     return parseSchedule(json);
 }
 
-// Fetch race results from Jolpica API
-bool fetchRaceResults(uint8_t round) {
-    DBG_INFO("[F1] Fetching results for R%d", round);
+// Fetch race results from Jolpica API. round 0 = the season's last race ("last");
+// info (optional) receives that race's season, round and name.
+bool fetchRaceResults(uint16_t season, uint8_t round, RaceData* info = nullptr) {
+    DBG_INFO("[F1] Fetching %u results for R%d", season, round);
     WiFiClientSecure client;
     client.setInsecure();
     HTTPClient http;
+    char base[48];
+    snprintf(base, sizeof(base), JOLPICA_URL_FMT, season);
+    char roundStr[8];
+    if (round) snprintf(roundStr, sizeof(roundStr), "%u", round);
+    else       strlcpy(roundStr, "last", sizeof(roundStr));
     char url[128];
-    snprintf(url, sizeof(url), "%s/%d/results.json?limit=%d", JOLPICA_BASE_URL, round, MAX_PODIUM);
+    snprintf(url, sizeof(url), "%s/%s/results.json?limit=%d", base, roundStr, MAX_PODIUM);
     http.begin(client, url);
     http.setTimeout(10000);
     int code = http.GET();
@@ -332,10 +416,22 @@ bool fetchRaceResults(uint8_t round) {
         return false;
     }
 
-    JsonArray results = doc["MRData"]["RaceTable"]["Races"][0]["Results"];
+    JsonObject raceObj = doc["MRData"]["RaceTable"]["Races"][0];
+    JsonArray results = raceObj["Results"];
     if (results.isNull() || results.size() == 0) {
         DBG_WARN("[F1] No results data in response (race may still be running)");
         return false;
+    }
+
+    if (info) {
+        memset(info, 0, sizeof(RaceData));
+        info->season = season;
+        info->round  = raceObj["round"].as<int>();
+        // Jolpica says "Abu Dhabi Grand Prix"; the schedule feed (and every screen) says "Abu Dhabi"
+        strlcpy(info->name, raceObj["raceName"] | "", sizeof(info->name));
+        char* gp = strstr(info->name, " Grand Prix");
+        if (gp) *gp = '\0';
+        strlcpy(info->location, raceObj["Circuit"]["Location"]["locality"] | "", sizeof(info->location));
     }
 
     podiumCount = 0;
@@ -358,14 +454,17 @@ bool fetchRaceResults(uint8_t round) {
     return podiumCount > 0;
 }
 
-// Fetch driver standings from Jolpica API
-bool fetchDriverStandings() {
-    DBG_INFO("[F1] Fetching driver standings");
+// Fetch driver standings from Jolpica API. expectRound != 0: fail unless the standings
+// are after that round (they can lag the race result by a few hours).
+bool fetchDriverStandings(uint16_t season, uint8_t expectRound = 0) {
+    DBG_INFO("[F1] Fetching %u driver standings", season);
     WiFiClientSecure client;
     client.setInsecure();
     HTTPClient http;
+    char base[48];
+    snprintf(base, sizeof(base), JOLPICA_URL_FMT, season);
     char url[128];
-    snprintf(url, sizeof(url), "%s/driverstandings.json?limit=%d", JOLPICA_BASE_URL, STANDINGS_TOP_N);
+    snprintf(url, sizeof(url), "%s/driverstandings.json?limit=%d", base, STANDINGS_TOP_N);
     http.begin(client, url);
     http.setTimeout(10000);
     int code = http.GET();
@@ -385,9 +484,15 @@ bool fetchDriverStandings() {
         return false;
     }
 
-    JsonArray standings = doc["MRData"]["StandingsTable"]["StandingsLists"][0]["DriverStandings"];
+    JsonObject list = doc["MRData"]["StandingsTable"]["StandingsLists"][0];
+    JsonArray standings = list["DriverStandings"];
     if (standings.isNull()) {
         DBG_WARN("[F1] No driver standings in response");
+        return false;
+    }
+    if (expectRound && list["round"].as<int>() != expectRound) {
+        DBG_WARN("[F1] Driver standings are after R%d, waiting for R%d",
+                 list["round"].as<int>(), expectRound);
         return false;
     }
 
@@ -413,14 +518,17 @@ bool fetchDriverStandings() {
     return driverStandingsCount > 0;
 }
 
-// Fetch constructor standings from Jolpica API
-bool fetchConstructorStandings() {
-    DBG_INFO("[F1] Fetching constructor standings");
+// Fetch constructor standings from Jolpica API. expectRound != 0: fail unless the standings
+// are after that round (they can lag the race result by a few hours).
+bool fetchConstructorStandings(uint16_t season, uint8_t expectRound = 0) {
+    DBG_INFO("[F1] Fetching %u constructor standings", season);
     WiFiClientSecure client;
     client.setInsecure();
     HTTPClient http;
+    char base[48];
+    snprintf(base, sizeof(base), JOLPICA_URL_FMT, season);
     char url[128];
-    snprintf(url, sizeof(url), "%s/constructorstandings.json?limit=%d", JOLPICA_BASE_URL, STANDINGS_TOP_N);
+    snprintf(url, sizeof(url), "%s/constructorstandings.json?limit=%d", base, STANDINGS_TOP_N);
     http.begin(client, url);
     http.setTimeout(10000);
     int code = http.GET();
@@ -440,9 +548,15 @@ bool fetchConstructorStandings() {
         return false;
     }
 
-    JsonArray standings = doc["MRData"]["StandingsTable"]["StandingsLists"][0]["ConstructorStandings"];
+    JsonObject list = doc["MRData"]["StandingsTable"]["StandingsLists"][0];
+    JsonArray standings = list["ConstructorStandings"];
     if (standings.isNull()) {
         DBG_WARN("[F1] No constructor standings in response");
+        return false;
+    }
+    if (expectRound && list["round"].as<int>() != expectRound) {
+        DBG_WARN("[F1] Constructor standings are after R%d, waiting for R%d",
+                 list["round"].as<int>(), expectRound);
         return false;
     }
 

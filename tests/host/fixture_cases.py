@@ -55,5 +55,5 @@ def write_fixture_header(destination):
     output += ["    fakeUtc = savedUtc;", "    fakeLocalOffset = savedOffset;",
                "    seasonCount = 0;",
                f"    std::cout << \"PASS: {len(cases)} baseline phase/time fixtures "
-               "(including two known findings)\\n\";", "}"]
+               "(including one known finding)\\n\";", "}"]
     destination.write_text("\n".join(output) + "\n")

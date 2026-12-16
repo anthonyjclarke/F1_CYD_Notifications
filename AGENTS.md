@@ -2,9 +2,9 @@
 
 ## Project and Source of Truth
 
-This is Arduino C++ firmware for the ESP32-2432S028R Cheap Yellow Display. It displays the 2026 F1 schedule, session countdowns and post-race results, sends optional Telegram notifications, and serves a local configuration UI with ElegantOTA.
+This is Arduino C++ firmware for the ESP32-2432S028R Cheap Yellow Display. It displays the active season's F1 schedule, session countdowns, post-race results and an off-season champions/final-standings rotation, sends optional Telegram notifications, and serves a local configuration UI with ElegantOTA.
 
-Use `include/config.h` for firmware identity and behavior constants. The reviewed working version is `0.10.0-dev`. Older prose and the README badge may describe the latest release instead. Review `docs/CODE_ANALYSIS.md` for outstanding findings; do not assume existing behavior is correct merely because a comment describes it.
+Use `include/config.h` for firmware identity and behavior constants. The current release is `0.10.0`. Review `docs/CODE_ANALYSIS.md` for outstanding findings; do not assume existing behavior is correct merely because a comment describes it.
 
 Read applicable instructions and inspect `git status --short` before editing. Preserve unrelated user changes. This repository has no general-purpose application runtime or package manager beyond PlatformIO and the optional Python tools.
 
@@ -17,6 +17,8 @@ Build with `pio run -e cyd`. If `pio` is absent from `PATH`, use the installed P
 Run the deterministic display regression checks with `python3 tests/host/run_tests.py`. These require Python 3 and a C++11 compiler with AddressSanitizer and UndefinedBehaviorSanitizer. The runner stages unchanged production display/time headers beside hardware and network stubs in a temporary directory. It does not test ESP32 drivers, live APIs, actual font rendering, Wi-Fi, OTA or physical touch.
 
 Run parser regressions with `python3 tests/improv/run_tests.py`. These compile the production vendored Improv source with serial/Wi-Fi stubs and fatal sanitizer checks. See `tests/improv/README.md` for malformed-input, recovery and installer reply coverage; actual Web Serial and provisioning still require hardware checks. Synthetic schedule/configuration inputs and their current coverage limits are documented in `tests/fixtures/README.md`.
+
+Run `python3 tests/admin/run_tests.py` for administrator credential, recovery-button and early request-guard regressions. Native browser/Digest, actual provisioning, GPIO0 and NVS still need hardware checks; see `docs/ADMIN_ACCESS.md`.
 
 Run `python3 tools/preview_race_animation.py` for a browser preview in the system temporary directory. Its animation strip uses actual host-rendered pixels; surrounding browser text only approximates the TFT layout. The preview also creates a contact sheet for visual inspection.
 
@@ -33,6 +35,8 @@ For display changes, build firmware, run the relevant host checks, and describe 
 `include/f1_data.h` parses and fetches schedule/results data. `include/time_utils.h` owns UTC time, timezone conversion, countdowns and NTP fallback. `include/timezone_ntp_options.h` supplies the local POSIX timezone rules.
 
 `include/config_manager.h` owns LittleFS configuration/cache access. `include/telegram_handler.h` formats and sends messages and maintains notification deduplication. `include/wifi_setup.h` owns captive portal setup.
+
+`include/admin_access.h` owns immutable per-boot administrator credentials in the `f1-admin` NVS namespace, the atomic secret-screen flag and BOOT event handling. `include/admin_web_access.h` owns the header-time guard registered before every other web handler. Keep ElegantOTA native authentication enabled as well; normal middleware runs after upload callbacks. BOOT recovery deletes only the administrator password and restarts after release. Never log credentials or permit TFT captures while that local secret screen is visible.
 
 `include/web_server.h` contains both HTTP handlers and the complete embedded HTML/CSS/JavaScript UI. Edit its inline About content there. `archive/web_about.h` and `archive/track_images.h` are unused historical scaffolding.
 

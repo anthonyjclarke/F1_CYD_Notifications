@@ -58,6 +58,10 @@ P1.1 source hardening and automated acceptance pass: `python3 tests/improv/run_t
 
 The hardened firmware builds at 1,430,393 application bytes, 20 bytes above the retained baseline, with unchanged static RAM usage of 55,092 bytes. The display/startup regressions and 17 baseline phase/time cases also pass. Actual Web Serial provisioning and Wi-Fi changes still need CYD checks; P1.1 completion records source and automated acceptance, not Phase 1 hardware qualification. P1.2–P1.4 and overall Phase 1 acceptance remain open.
 
+P1.2 now has a local implementation: per-device NVS credentials, a public schedule/minimal-info path, a header-time request guard, native ElegantOTA authentication, protected setup Wi-Fi, local-only password display and BOOT reveal/recovery without touch or settings erasure. The early guard also covers request-origin/CSRF decisions and body budgets relevant to P1.3; token redaction/preservation/clear and settings validation remain P1.3 work.
+
+`python3 tests/admin/run_tests.py` passes with fatal sanitizers against the production credential, button and guard headers. Existing display and parser suites pass. The embedded client was exercised with DOM/fetch stubs for public viewing, cancelled login and authenticated settings. Native browser/Digest behavior, actual provisioning, screen layout/capture blocking, BOOT recovery and authenticated OTA still need hardware checks, so P1.2 remains unchecked. Policy and recovery instructions are in [Administrator Access](ADMIN_ACCESS.md). Prior completed work was committed separately as `175ac74` and `17f1e0f`; the unrelated IDE edit remains outside those commits.
+
 ---
 
 ## Phase 2 – Make Shared State and Persistence Safe
@@ -86,7 +90,7 @@ Reset/power-interruption tests cover each persistence boundary and notification 
 ### Work
 
 - [ ] P3.1 – Parse incoming schedules into bounded temporary data. Validate required fields, supported session types, ISO date syntax/ranges, nonzero timestamps, ordering and race identifiers. Enforce a response-size budget. Publish new race data and replace `/races.json` only after validation; retain the last valid in-memory/cache data on failure.
-- [ ] P3.2 – Add explicit no-schedule and season-complete states to `include/types.h`, `include/display_states.h` and `include/display_renderer.h`. Distinguish a valid but stale offline schedule from unavailable data. Retain automatic recovery when a valid refresh arrives.
+- [ ] P3.2 – (Season-complete part done in 0.10.0: `STATE_SEASON_CHAMPIONS` / `STATE_SEASON_NEXT`, next-season recovery by feed probe. No-schedule state still open.) Add explicit no-schedule and season-complete states to `include/types.h`, `include/display_states.h` and `include/display_renderer.h`. Distinguish a valid but stale offline schedule from unavailable data. Retain automatic recovery when a valid refresh arrives.
 - [ ] P3.3 – Separate signed local-date differences used for phase selection from nonnegative countdown formatting. Retain active-session detection across midnight, nominal GP end, the existing post-race expiry anchor, and the rule that the next weekend cannot take ownership before the current GP finishes. Verify NTP recovery, timezone/DST changes and consecutive weekends against fixtures.
 - [ ] P3.4 – Preserve fractional championship points using an explicitly supported precision, such as fixed-point tenths if the API data contract permits it. Validate representable values rather than silently truncating. Keep round ownership checks for podium and standings, and align fetch limits with display capacity.
 

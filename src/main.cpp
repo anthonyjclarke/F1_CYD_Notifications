@@ -15,11 +15,11 @@
 #include "network/improv_setup.h"
 #include "types.h"
 #include "config_manager.h"
-#include "wifi_setup.h"
 #include "time_utils.h"
 #include "f1_data.h"
 #include "display_renderer.h"
 #include "display_states.h"
+#include "wifi_setup.h"
 #include "telegram_handler.h"
 #include "screenshot_capture.h"
 #include "web_server.h"
@@ -35,8 +35,51 @@ unsigned long lastNotificationChk = 0;
 unsigned long lastBrightnessChk   = 0;
 unsigned long lastWiFiCheck       = 0;
 unsigned long lastTimeSave        = 0;
+unsigned long lastSeasonFinalPoll = 0;
+unsigned long lastNextSeasonCheck = 0;
+bool seasonFinalPolled            = false;  // first off-season poll runs straight away
+bool nextSeasonChecked            = false;
 bool resultsPollActive            = false;
 bool bootUsedFallbackTime         = false;  // NTP failed in setup(); re-parse once it syncs
+
+static AdminButton adminButton;
+static uint32_t adminScreenStarted = 0;
+static bool startupIntroPending = false;
+
+static void showAdminCredentials(bool resetPending = false) {
+    adminCredentialsVisible.store(true);
+    adminScreenStarted = millis();
+    raceAnimation.stop();
+    drawAdminAccessScreen(adminCredentials.password(), adminCredentials.ready(), resetPending);
+}
+
+static void serviceAdminButton() {
+    AdminButtonEvent event = adminButton.update(digitalRead(ADMIN_BUTTON_PIN) == LOW, millis());
+    if (event == AdminButtonEvent::Reset) {
+        if (adminCredentials.resetForNextBoot()) {
+            DBG_INFO("[Admin] Administrator credential reset requested locally; restarting");
+            ESP.restart();
+        } else {
+            DBG_ERROR("[Admin] Administrator credential reset failed");
+            showAdminCredentials();
+            drawStatusMessage("Password reset failed", 88);
+        }
+    } else if (event == AdminButtonEvent::Reveal || event == AdminButtonEvent::ResetArmed) {
+        showAdminCredentials(event == AdminButtonEvent::ResetArmed);
+    }
+    if (adminCredentialsVisible.load() && millis() - adminScreenStarted >= ADMIN_REVEAL_MS) {
+        if (startupIntroPending || startupDisplayActive) {
+            startStartupDisplay();
+            startupIntroPending = false;
+        } else {
+            lastDisplayChange = millis();
+            requestRedraw();
+            updateDisplay(getCurrentRace());
+        }
+        // Above draw clears all credentials before captures are allowed again.
+        adminCredentialsVisible.store(false);
+    }
+}
 
 // --- RGB LED ---
 void initLED() {
@@ -58,17 +101,21 @@ void setLED(bool r, bool g, bool b) {
 // --- Fetch post-race data with per-step TFT status messages ---
 bool fetchPostRaceDataWithStatus(uint8_t round) {
     resultsRound = 0;  // podium/standings are overwritten piecemeal - invalid until all succeed
+    finalSeason = 0;
     drawStatusMessage("Fetching race result...");
-    bool resultsOk = fetchRaceResults(round);
+    bool resultsOk = fetchRaceResults(scheduleSeason, round);
 
     drawStatusMessage("Fetching driver standings...");
-    bool driversOk = fetchDriverStandings();
+    bool driversOk = fetchDriverStandings(scheduleSeason);
 
     drawStatusMessage("Fetching constructor standings...");
-    bool constructorsOk = fetchConstructorStandings();
+    bool constructorsOk = fetchConstructorStandings(scheduleSeason);
 
     bool ok = resultsOk && driversOk && constructorsOk;
-    if (ok) resultsRound = round;
+    if (ok) {
+        resultsRound = round;
+        resultsSeason = scheduleSeason;
+    }
     DBG_INFO("[Main] Post-race fetch: podium=%s drivers=%s constructors=%s",
              resultsOk ? "ok" : "fail",
              driversOk ? "ok" : "fail",
@@ -76,8 +123,87 @@ bool fetchPostRaceDataWithStatus(uint8_t round) {
     return ok;
 }
 
+// --- End-of-season data: final race podium + final standings for one season ---
+// round 0 = the season's last race. When that is the loaded season's final round, the
+// podium also counts as that race's result (results Telegram, web UI).
+bool fetchSeasonFinalWithStatus(uint16_t year, uint8_t round) {
+    resultsRound = 0;
+    finalSeason = 0;
+    drawStatusMessage("Fetching final race result...");
+    bool raceOk = fetchRaceResults(year, round, &finalRace);
+
+    drawStatusMessage("Fetching final standings...");
+    bool driversOk = raceOk && fetchDriverStandings(year, finalRace.round);
+    bool constructorsOk = driversOk && fetchConstructorStandings(year, finalRace.round);
+
+    bool ok = raceOk && driversOk && constructorsOk;
+    if (ok) {
+        finalSeason = year;
+        resultsRound = finalRace.round;
+        resultsSeason = year;
+    }
+    DBG_INFO("[Main] %u final results: %s (champion %s)", year, ok ? "ready" : "not yet",
+             ok && driverStandingsCount ? driverStandings[0].code : "-");
+    return ok;
+}
+
+// Off-season: load the completed season's final results. After the last GP, waits for
+// RESULTS_POLL_AFTER_SEC like the normal results poll, then retries every 30 min.
+void checkSeasonFinalPolling() {
+    uint16_t year = offSeasonYear();
+    if (year == 0 || hasSeasonFinal(year)) return;
+
+    uint8_t round = 0;  // previous season: Jolpica's "last" race
+    if (year == scheduleSeason) {
+        // Loaded season just ended: ask for its final round by number, so a "last" that
+        // still points at the penultimate race (results not in yet) can't pass as final.
+        const SeasonRace& last = seasonRaces[seasonCount - 1];
+        if ((long)(nowUTC() - last.gpTimeUtc) < RESULTS_POLL_AFTER_SEC) return;
+        round = last.round;
+    }
+
+    if (seasonFinalPolled && millis() - lastSeasonFinalPoll < RESULTS_RETRY_MS) return;
+    seasonFinalPolled = true;
+    lastSeasonFinalPoll = millis();
+    if (WiFi.status() != WL_CONNECTED) return;
+
+    DBG_INFO("[Main] Off-season — fetching %u final results", year);
+    fetchSeasonFinalWithStatus(year, round);
+    requestRedraw();  // also clears the status line on failure
+}
+
+// Off-season: poll the schedule feed for next year's calendar. When it appears it becomes
+// the active season (persisted), and the display counts down to its opening round.
+void checkNextSeasonSchedule(AppConfig& cfg) {
+    if (!scheduleSeasonFinished()) return;
+    // Switch only once this season is wrapped up: final results loaded and, with Telegram on,
+    // the final race result + season summary sent (both are for races[1], which the switch
+    // replaces). After 3 days switch regardless - by then Jolpica's "last" race, used to
+    // reload the previous season after a reboot, is surely the finale.
+    bool wrappedUp = hasSeasonFinal(scheduleSeason) &&
+                     (!cfg.telegramEnabled || cfg.seasonEndNotified >= scheduleSeason);
+    if (!wrappedUp &&
+        (long)(nowUTC() - seasonRaces[seasonCount - 1].gpTimeUtc) < RESULTS_GIVE_UP_SEC) return;
+    if (nextSeasonChecked && millis() - lastNextSeasonCheck < NEXT_SEASON_POLL_MS) return;
+    nextSeasonChecked = true;
+    lastNextSeasonCheck = millis();
+    if (WiFi.status() != WL_CONNECTED) return;
+
+    if (fetchNextSeasonSchedule()) {
+        cfg.season = scheduleSeason;
+        saveConfig(cfg);
+        lastScheduleFetch = millis();
+        requestRedraw();
+    }
+}
+
 // --- Post-Race Data Polling ---
 void checkResultsPolling() {
+    // Off-season results come from checkSeasonFinalPolling()
+    if (offSeasonYear() != 0) {
+        resultsPollActive = false;
+        return;
+    }
     time_t now = nowUTC();
 
     // Use the most recently completed race: current if its GP has passed, else previous.
@@ -224,6 +350,7 @@ void setup() {
     // 4. Init LED
     DBG_INFO("[Main] 4/12 Initializing LED");
     initLED();
+    pinMode(ADMIN_BUTTON_PIN, INPUT_PULLUP);
     setLED(false, false, true);  // Blue = connecting
 
     // 5. Init LittleFS and load config
@@ -257,7 +384,8 @@ void setup() {
     }
 
     // 9. Fetch F1 schedule
-    DBG_INFO("[Main] 9/12 Fetching F1 schedule");
+    scheduleSeason = appConfig.season;
+    DBG_INFO("[Main] 9/12 Fetching F1 schedule (%u season)", scheduleSeason);
     drawStatusMessage("Loading F1 schedule...");
 #if SCREENSHOT_STARTUP_CAPTURES
     captureScreenshotNow("boot_loading_schedule");
@@ -284,7 +412,8 @@ void setup() {
     // Use the most recently completed race — this handles the race-week overlap where
     // the NEXT race is within COUNTDOWN_WEEK_DAYS but results for the PREVIOUS race
     // are still due (e.g. boot on day 2 after R1 when R2 is 5 days away).
-    {
+    // Off-season results are fetched by checkSeasonFinalPolling() on the first loop pass.
+    if (offSeasonYear() == 0) {
         time_t now = nowUTC();
         RaceData& raceForResults = (now >= getCurrentRace().gpTimeUtc) ? getCurrentRace() : getPrevRace();
         long secsAfterGP = (long)(now - raceForResults.gpTimeUtc);
@@ -310,7 +439,12 @@ void setup() {
     // 12. Play the title/credits intro after all blocking boot fetches.
     setLED(false, false, false);  // LED off
     DBG_INFO("[Main] 12/12 Starting title and credits animation");
-    startStartupDisplay();
+    if (adminCredentials.created() || !adminCredentials.ready()) {
+        startupIntroPending = true;
+        showAdminCredentials();
+    } else {
+        startStartupDisplay();
+    }
 
     DBG_INFO("[Main] Setup complete");
     DBG_INFO("[Main] Free heap: %u bytes", ESP.getFreeHeap());
@@ -327,12 +461,13 @@ void loop() {
     // ezTime maintenance (NTP re-sync)
     events();
 
-    // Display update (handles state machine + rendering)
-    updateDisplay(getCurrentRace());
+    serviceAdminButton();
+    // Credentials temporarily own the TFT; all rendering stays in this context.
+    if (!adminCredentialsVisible.load()) updateDisplay(getCurrentRace());
 
 #if SCREENSHOT_STARTUP_CAPTURES
     static bool bootReadyCaptured = false;
-    if (!startupDisplayActive && !bootReadyCaptured) {
+    if (!startupIntroPending && !startupDisplayActive && !adminCredentialsVisible.load() && !bootReadyCaptured) {
         captureScreenshotNow("boot_ready");
         bootReadyCaptured = true;
     }
@@ -344,7 +479,7 @@ void loop() {
 
     // Keep servicing serial, time, screenshots and OTA during the intro.
     // Defer synchronous runtime network jobs until its pass has finished.
-    if (startupDisplayActive) {
+    if (startupDisplayActive || adminCredentialsVisible.load()) {
         ElegantOTA.loop();
         yield();
         return;
@@ -356,6 +491,7 @@ void loop() {
     if (millis() - lastNotificationChk >= NOTIFICATION_CHECK_MS) {
         lastNotificationChk = millis();
         checkNotifications(getCurrentRace(), appConfig);
+        checkSeasonNotifications(appConfig);
     }
 
     // Web UI Telegram Test / Resend, queued by the web server
@@ -363,6 +499,10 @@ void loop() {
 
     // Post-race results polling
     checkResultsPolling();
+
+    // Off-season: final results, end-of-season message, next year's calendar
+    checkSeasonFinalPolling();
+    checkNextSeasonSchedule(appConfig);
 
     // GP finished / post-race expiry — re-pick the current race straight away
     checkPostRaceExpiry();
