@@ -106,15 +106,17 @@ bool initTime(const char* tzString, const char* ntpServer) {
     return synced;
 }
 
-// Force an NTP re-sync as soon as possible.
-// Safe to call after WiFi reconnects; non-blocking (re-sync happens on next events() call).
+// Force an NTP re-sync now, e.g. after WiFi reconnects.
+// Never use setInterval() for this: it deletes the pending updateNTP event and
+// re-schedules it `seconds` ahead, so setInterval(1) + events() + setInterval(3600)
+// pushed the next sync an hour out. updateNTP() queries immediately (blocks up to
+// ezTime's NTP_TIMEOUT, 1.5 s, like any ezTime sync) and re-schedules itself:
+// the hourly interval on success, a 20 s retry on failure.
 void resyncNTP() {
     DBG_INFO("[Time] Requesting NTP resync");
-    setInterval(1);  // Minimum interval — ezTime will query on next events() call
-    events();        // Process immediately; UDP response may arrive on subsequent calls
-    setInterval(3600);
+    updateNTP();
     // No timeStatus() check here: the fallback setTime() also reports timeSet.
-    // ntpHasSynced() detects the real sync when it lands.
+    // ntpHasSynced() detects the real sync.
 }
 
 // Get current UTC time as time_t

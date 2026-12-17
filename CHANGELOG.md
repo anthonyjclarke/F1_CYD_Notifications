@@ -17,6 +17,13 @@ Version scheme: `MAJOR.MINOR.PATCH`
 
 ## [Unreleased]
 
+### Fixed
+
+- A schedule download that fails to parse (for example a truncated HTTP 200) no longer overwrites the good `/races.json` cache. `fetchSchedule()` now parses first and caches only on success, as the next-season check already did.
+- NTP resync after a Wi-Fi reconnect now actually runs. `resyncNTP()` used `setInterval(1)`, `events()`, `setInterval(3600)`, which in ezTime cancelled the pending sync and pushed it an hour out (leaving Telegram muted on a fallback-clock boot). It now calls `updateNTP()`.
+- When the schedule refresh at the end of a post-race window fails, the cached schedule is re-parsed, so the finished race no longer stays current and shows as race week until the next 24-hour refresh.
+- `tests/host/stubs/ezTime.h`: added `updateNTP()` for the resync change.
+
 ## [0.11.0] 17-12-2026
 
 ### Added
