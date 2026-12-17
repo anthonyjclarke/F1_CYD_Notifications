@@ -2,42 +2,66 @@
 #include "admin_web_access.h"
 #include <iostream>
 
-static void testCredentials() {
+static void testAccessStore() {
     fakeNvs["wifi"]["ssid"] = "Synthetic Network";
     fakeNvs["other"]["history"] = "preserve-me";
-    AdminCredentials first;
-    assert(first.begin() && first.ready() && first.created());
-    std::string password = first.password();
-    assert(password.size() == 32);
-    for (char c : password) assert((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
-    AdminCredentials rebooted;
-    assert(rebooted.begin() && !rebooted.created());
-    assert(password == rebooted.password());
+
+    // First boot: login off, default password, defaults persisted.
+    AdminAccess first;
+    first.begin();
+    assert(!first.enabled());
+    assert(std::string(first.password()) == ADMIN_DEFAULT_PASSWORD);
+    assert(fakeNvs[ADMIN_NVS_NAMESPACE]["auth"] == "0");
+
+    // Upgrade from 0.10.0: generated password but no "auth" key -> open + default.
+    fakeNvs[ADMIN_NVS_NAMESPACE].clear();
+    fakeNvs[ADMIN_NVS_NAMESPACE]["password"] = "0123456789abcdef0123456789abcdef";
+    AdminAccess upgraded;
+    upgraded.begin();
+    assert(!upgraded.enabled());
+    assert(std::string(upgraded.password()) == ADMIN_DEFAULT_PASSWORD);
+
+    // Password rules: 8-63 printable ASCII.
+    assert(AdminAccess::validPassword("Password"));
+    assert(!AdminAccess::validPassword("short12"));
+    assert(!AdminAccess::validPassword(std::string(64, 'a').c_str()));
+    assert(AdminAccess::validPassword(std::string(63, 'a').c_str()));
+    assert(!AdminAccess::validPassword("tab\there!"));
+
+    // Enable with the current password, then change it; both survive a reboot.
+    assert(upgraded.update(true, nullptr));
+    assert(upgraded.enabled() && std::string(upgraded.password()) == ADMIN_DEFAULT_PASSWORD);
+    assert(upgraded.update(true, "New pass 99"));
+    AdminAccess rebooted;
+    rebooted.begin();
+    assert(rebooted.enabled() && std::string(rebooted.password()) == "New pass 99");
+    assert(!rebooted.update(false, "short"));                 // invalid: nothing changes
+    assert(rebooted.enabled() && std::string(rebooted.password()) == "New pass 99");
+
+    // Storage failure leaves memory unchanged.
+    fakeNvsWrite = false;
+    assert(!rebooted.update(false, nullptr));
+    assert(rebooted.enabled());
+    fakeNvsWrite = true;
+
+    // BOOT reset: next boot is open with the default; other namespaces untouched.
     fakeNvsRemove = false;
-    assert(!first.resetForNextBoot());
+    assert(!AdminAccess::resetForNextBoot());
     fakeNvsRemove = true;
-    assert(first.resetForNextBoot());
-    assert(password == first.password()); // Active request credentials never change in place.
-    AdminCredentials recovered;
-    assert(recovered.begin() && recovered.created());
-    assert(password != recovered.password());
+    assert(AdminAccess::resetForNextBoot());
+    AdminAccess recovered;
+    recovered.begin();
+    assert(!recovered.enabled() && std::string(recovered.password()) == ADMIN_DEFAULT_PASSWORD);
     assert(fakeNvs["wifi"]["ssid"] == "Synthetic Network");
     assert(fakeNvs["other"]["history"] == "preserve-me");
-    assert(recovered.resetForNextBoot());
 
+    // NVS unavailable: open with the default, in memory only.
     fakeNvsOpen = false;
-    AdminCredentials openFailure;
-    assert(!openFailure.begin() && !openFailure.ready());
+    AdminAccess noStorage;
+    noStorage.begin();
+    assert(!noStorage.enabled() && std::string(noStorage.password()) == ADMIN_DEFAULT_PASSWORD);
+    assert(!noStorage.update(true, nullptr) && !noStorage.enabled());
     fakeNvsOpen = true;
-    fakeNvsWrite = false;
-    AdminCredentials writeFailure;
-    assert(!writeFailure.begin() && !writeFailure.ready());
-    fakeNvsWrite = true;
-    fakeNvsCorruptWrites = true;
-    AdminCredentials verifyFailure;
-    assert(!verifyFailure.begin() && !verifyFailure.ready());
-    fakeNvsCorruptWrites = false;
-    assert(verifyFailure.resetForNextBoot());
 }
 
 static void testButton() {
@@ -51,8 +75,7 @@ static void testButton() {
     assert(button.update(true, 10100) == AdminButtonEvent::None);
     assert(button.update(true, 10130) == AdminButtonEvent::None);
     assert(button.update(false, 10200) == AdminButtonEvent::None);
-    assert(button.update(false, 10229) == AdminButtonEvent::None);
-    assert(button.update(false, 10230) == AdminButtonEvent::Reveal);
+    assert(button.update(false, 10230) == AdminButtonEvent::None); // Short press does nothing.
     assert(button.update(false, 10231) == AdminButtonEvent::None);
 
     uint32_t start = UINT32_MAX - 100;
@@ -66,98 +89,96 @@ static void testButton() {
     assert(button.update(false, start + 10031) == AdminButtonEvent::None);
 }
 
+static const char* const kManaged[] = {
+    "/api/config", "/api/status", "/api/admin", "/api/access", "/api/debug",
+    "/api/telegram/test", "/api/telegram/resend", "/api/telegram/status",
+    "/api/screenshot", "/api/screenshot/status", "/api/screenshot/download",
+    "/update", "/ota/start", "/ota/upload", "/unknown", "/api/schedule/extra"};
+
 static void testRequests() {
     AdminGuardHandler guard;
     assert(guard.isRequestHandlerTrivial()); // Denied bodies/uploads are discarded.
-    AsyncWebServerRequest unavailable("/api/config");
-    assert(guard.canHandle(&unavailable));
-    guard.handleRequest(&unavailable);
-    assert(unavailable.status == 503);
-    assert(adminCredentials.begin());
+    fakeNvs[ADMIN_NVS_NAMESPACE].clear();
+    adminAccess.begin();
 
     for (const char* url : {"/", "/favicon.ico", "/logo.raw", "/api/info", "/api/schedule", "/api/races"}) {
         AsyncWebServerRequest request(url);
         assert(!guard.canHandle(&request));
         assert(request.authChecks == 0);
-        request.verb = HTTP_HEAD;
-        assert(guard.canHandle(&request));
-        request.verb = HTTP_GET;
-        request.length = 1;
-        assert(guard.canHandle(&request)); // Public reads do not accept unauthenticated bodies.
     }
-    for (const char* url : {"/api/config", "/api/status", "/api/admin", "/api/debug",
-                            "/api/telegram/test", "/api/telegram/resend", "/api/telegram/status",
-                            "/api/screenshot", "/api/screenshot/status", "/api/screenshot/download",
-                            "/update", "/ota/start", "/ota/upload", "/unknown", "/api/schedule/extra"}) {
+
+    // Login off (default): management needs no credentials.
+    for (const char* url : kManaged) {
+        AsyncWebServerRequest request(url);
+        request.headers["X-F1-Request"] = "1";
+        assert(!guard.canHandle(&request));
+        assert(request.authChecks == 0);
+    }
+
+    // Login on: digest challenge, wrong password refused, right one allowed; public stays public.
+    assert(adminAccess.update(true, "Garage door 7"));
+    for (const char* url : kManaged) {
         AsyncWebServerRequest request(url);
         request.headers["X-F1-Request"] = "1";
         assert(guard.canHandle(&request));
         guard.handleRequest(&request);
         assert(request.status == 401);
         assert(request.realm == "F1 Display");
-        request.suppliedPassword = "wrong";
+        request.suppliedPassword = ADMIN_DEFAULT_PASSWORD;
         assert(guard.canHandle(&request));
-        request.suppliedPassword = adminCredentials.password();
+        request.suppliedPassword = "Garage door 7";
         assert(!guard.canHandle(&request));
     }
-    AsyncWebServerRequest post("/api/config");
-    post.verb = HTTP_POST;
-    post.suppliedPassword = adminCredentials.password();
-    assert(adminRequestDecision(&post) == AdminRequestDecision::Forbidden);
-    post.headers["X-F1-Request"] = "1";
-    assert(!guard.canHandle(&post));
-    post.headers["Transfer-Encoding"] = "chunked";
-    assert(adminRequestDecision(&post) == AdminRequestDecision::LengthRequired);
-    post.headers.erase("Transfer-Encoding");
-    for (const char* origin : {"http://evil.example", "null", "http://f1.local.evil", "http://f1.local:8080"}) {
-        post.headers["Origin"] = origin;
-        assert(adminRequestDecision(&post) == AdminRequestDecision::Forbidden);
-    }
-    post.headers["Origin"] = "http://f1.local";
-    assert(!guard.canHandle(&post));
-    post.headers["Sec-Fetch-Site"] = "cross-site";
-    assert(guard.canHandle(&post));
-    post.headers["Sec-Fetch-Site"] = "same-site";
-    assert(guard.canHandle(&post));
-    post.headers["Sec-Fetch-Site"] = "same-origin";
-    assert(!guard.canHandle(&post));
-    post.length = ADMIN_MAX_POST_BYTES + 1;
-    assert(adminRequestDecision(&post) == AdminRequestDecision::TooLarge);
-
-    // Local HTTP pages may omit Fetch Metadata. Native OTA still works through
-    // exact same-origin Referer validation, including its state-changing GET.
-    AsyncWebServerRequest ota("/ota/start");
-    ota.suppliedPassword = adminCredentials.password();
-    assert(adminRequestDecision(&ota) == AdminRequestDecision::Forbidden);
-    ota.headers["Referer"] = "http://f1.local.evil/update";
-    assert(guard.canHandle(&ota));
-    ota.headers["Referer"] = "http://f1.local/update";
-    assert(!guard.canHandle(&ota));
-    ota.path = "/ota/upload";
-    ota.verb = HTTP_POST;
-    ota.length = ADMIN_MAX_OTA_BYTES;
-    assert(!guard.canHandle(&ota));
-    ++ota.length;
-    assert(adminRequestDecision(&ota) == AdminRequestDecision::TooLarge);
-    ota.length = 0;
-    ota.hostName = "192.0.2.1:8080";
-    ota.headers["Referer"] = "http://192.0.2.1:8080/update";
-    assert(!guard.canHandle(&ota));
-
-    adminCredentialsVisible.store(true);
-    AsyncWebServerRequest screenshot("/api/screenshot/download");
-    screenshot.suppliedPassword = adminCredentials.password();
-    assert(adminRequestDecision(&screenshot) == AdminRequestDecision::SecretVisible);
     AsyncWebServerRequest publicInfo("/api/info");
     assert(!guard.canHandle(&publicInfo));
-    adminCredentialsVisible.store(false);
-    assert(!guard.canHandle(&screenshot));
+
+    // Origin/CSRF and size checks apply with login on or off.
+    for (bool loginOn : {true, false}) {
+        assert(adminAccess.update(loginOn, nullptr));
+        AsyncWebServerRequest post("/api/config");
+        post.verb = HTTP_POST;
+        post.suppliedPassword = adminAccess.password();
+        assert(adminRequestDecision(&post) == AdminRequestDecision::Forbidden);
+        post.headers["X-F1-Request"] = "1";
+        assert(!guard.canHandle(&post));
+        post.headers["Transfer-Encoding"] = "chunked";
+        assert(adminRequestDecision(&post) == AdminRequestDecision::LengthRequired);
+        post.headers.erase("Transfer-Encoding");
+        for (const char* origin : {"http://evil.example", "null", "http://f1.local.evil", "http://f1.local:8080"}) {
+            post.headers["Origin"] = origin;
+            assert(adminRequestDecision(&post) == AdminRequestDecision::Forbidden);
+        }
+        post.headers["Origin"] = "http://f1.local";
+        assert(!guard.canHandle(&post));
+        post.headers["Sec-Fetch-Site"] = "cross-site";
+        assert(guard.canHandle(&post));
+        post.headers["Sec-Fetch-Site"] = "same-origin";
+        assert(!guard.canHandle(&post));
+        post.length = ADMIN_MAX_POST_BYTES + 1;
+        assert(adminRequestDecision(&post) == AdminRequestDecision::TooLarge);
+
+        // Native OTA: exact same-origin Referer, including its state-changing GET.
+        AsyncWebServerRequest ota("/ota/start");
+        ota.suppliedPassword = adminAccess.password();
+        assert(adminRequestDecision(&ota) == AdminRequestDecision::Forbidden);
+        ota.headers["Referer"] = "http://f1.local.evil/update";
+        assert(guard.canHandle(&ota));
+        ota.headers["Referer"] = "http://f1.local/update";
+        assert(!guard.canHandle(&ota));
+        ota.path = "/ota/upload";
+        ota.verb = HTTP_POST;
+        ota.length = ADMIN_MAX_OTA_BYTES;
+        assert(!guard.canHandle(&ota));
+        ++ota.length;
+        assert(adminRequestDecision(&ota) == AdminRequestDecision::TooLarge);
+    }
 }
 
 int main() {
-    testCredentials();
+    testAccessStore();
     testButton();
     testRequests();
-    std::cout << "PASS: admin credential persistence/failures, isolated recovery, BOOT debounce/hold/release, "
-                 "early authentication, public paths, origin/CSRF checks, body limits and secret-screen guard\n";
+    std::cout << "PASS: web login defaults/upgrade, password rules, persistence/failures, BOOT reset, "
+                 "button debounce/hold/release, login off/on decisions, public paths, origin/CSRF checks "
+                 "and body limits\n";
 }

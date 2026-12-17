@@ -19,6 +19,15 @@ public:
         fakeNvs[name_][key] = fakeNvsCorruptWrites ? "corrupt" : value;
         return strlen(value);
     }
+    bool getBool(const char* key, bool fallback) {
+        auto found = fakeNvs[name_].find(key);
+        return found == fakeNvs[name_].end() ? fallback : found->second == "1";
+    }
+    size_t putBool(const char* key, bool value) {
+        if (!fakeNvsWrite) return 0;
+        fakeNvs[name_][key] = value ? "1" : "0";
+        return 1;
+    }
     bool isKey(const char* key) { return fakeNvs[name_].count(key); }
     bool remove(const char* key) {
         if (!fakeNvsRemove) return false;

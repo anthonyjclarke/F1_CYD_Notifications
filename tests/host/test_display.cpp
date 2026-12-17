@@ -133,8 +133,10 @@ int main(int argc, char** argv) {
     fakeMillis = UINT32_MAX - 1000;
     uint32_t introStart = fakeMillis;
     displayPartialUpdate = true;
+    tft.labels.clear();
     startStartupDisplay();
     assert(startupDisplayActive);
+    assert(drew("2027 SEASON"));  // release marker from DEFAULT_SEASON
     fullRedraws = tft.fills;
     int introRows = tft.imageRows;
     updateDisplay(race);

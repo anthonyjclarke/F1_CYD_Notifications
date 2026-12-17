@@ -2,74 +2,78 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
-#include <esp_system.h>
-#include <atomic>
 #include <cstring>
 #include "config.h"
 
-static_assert(ADMIN_PASSWORD_LENGTH == 32, "Administrator display/storage expects a 32-character password");
-
-// Credentials are initialized before the server starts and remain immutable
-// until reboot. Async handlers never observe an in-place password replacement.
-class AdminCredentials {
+// Optional web login, stored in NVS (ADMIN_NVS_NAMESPACE: "auth", "password").
+// Off by default with password ADMIN_DEFAULT_PASSWORD; both are set in Settings.
+// After setup() has read it (setup AP, server start), it is read and changed only
+// by web handlers, which all run in the AsyncTCP task - no locking needed.
+class AdminAccess {
 public:
-    bool begin() {
+    void begin() {
+        enabled_ = false;
+        strlcpy(password_, ADMIN_DEFAULT_PASSWORD, sizeof(password_));
         Preferences prefs;
-        bool opened = prefs.begin(ADMIN_NVS_NAMESPACE, false);
-        String saved = opened ? prefs.getString("password", "") : String();
-        if (validPassword(saved.c_str())) {
-            strlcpy(password_, saved.c_str(), sizeof(password_));
-            durable_ = true;
-            created_ = false;
-        } else {
-            // Caller enables Wi-Fi RF first so ESP32's RNG has physical entropy.
-            uint8_t random[ADMIN_PASSWORD_LENGTH / 2];
-            esp_fill_random(random, sizeof(random));
-            const char hex[] = "0123456789abcdef";
-            for (size_t i = 0; i < sizeof(random); ++i) {
-                password_[2 * i] = hex[random[i] >> 4];
-                password_[2 * i + 1] = hex[random[i] & 15];
-            }
-            password_[ADMIN_PASSWORD_LENGTH] = '\0';
-            created_ = true;
-            durable_ = opened && prefs.putString("password", password_) == ADMIN_PASSWORD_LENGTH &&
-                       prefs.getString("password", "") == password_;
+        if (!prefs.begin(ADMIN_NVS_NAMESPACE, false)) return;  // defaults: open, "Password"
+        if (!prefs.isKey("auth")) {
+            // First boot, BOOT reset, or 0.10.0's generated password: start open with the default
+            prefs.putBool("auth", false);
+            prefs.putString("password", ADMIN_DEFAULT_PASSWORD);
         }
-        if (opened) prefs.end();
-        return durable_;
+        enabled_ = prefs.getBool("auth", false);
+        String saved = prefs.getString("password", ADMIN_DEFAULT_PASSWORD);
+        if (validPassword(saved.c_str())) strlcpy(password_, saved.c_str(), sizeof(password_));
+        prefs.end();
     }
 
+    bool enabled() const { return enabled_; }
     const char* password() const { return password_; }
-    bool ready() const { return durable_; }
-    bool created() const { return created_; }
 
-    // Only this application's administrator key is removed. Wi-Fi, firmware
-    // settings and notification history are untouched. Reboot after success.
-    bool resetForNextBoot() const {
+    // newPassword nullptr/empty keeps the current one. Saved first; memory changes only
+    // once NVS holds the new values. False = invalid password or storage failure.
+    bool update(bool enable, const char* newPassword) {
+        const char* pw = (newPassword && *newPassword) ? newPassword : password_;
+        if (!validPassword(pw)) return false;
         Preferences prefs;
         if (!prefs.begin(ADMIN_NVS_NAMESPACE, false)) return false;
-        bool ok = !prefs.isKey("password") || prefs.remove("password");
+        bool ok = prefs.putString("password", pw) == strlen(pw) &&
+                  prefs.putBool("auth", enable) == 1;
+        prefs.end();
+        if (!ok) return false;
+        if (pw != password_) strlcpy(password_, pw, sizeof(password_));
+        enabled_ = enable;
+        return true;
+    }
+
+    // BOOT recovery: the next boot starts open with the default password.
+    // Only this namespace is touched - Wi-Fi and settings are kept. Restart after success.
+    static bool resetForNextBoot() {
+        Preferences prefs;
+        if (!prefs.begin(ADMIN_NVS_NAMESPACE, false)) return false;
+        bool ok = !prefs.isKey("auth") || prefs.remove("auth");
         prefs.end();
         return ok;
     }
 
-private:
-    char password_[ADMIN_PASSWORD_LENGTH + 1] = {};
-    bool durable_ = false;
-    bool created_ = false;
-
+    // 8-63 printable ASCII characters: the setup hotspot reuses it (WPA2 limits).
     static bool validPassword(const char* value) {
-        if (strlen(value) != ADMIN_PASSWORD_LENGTH) return false;
-        for (size_t i = 0; i < ADMIN_PASSWORD_LENGTH; ++i) {
-            char c = value[i];
-            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+        size_t n = strlen(value);
+        if (n < ADMIN_PASSWORD_MIN || n > ADMIN_PASSWORD_MAX) return false;
+        for (size_t i = 0; i < n; ++i) {
+            if (value[i] < 0x20 || value[i] > 0x7e) return false;
         }
         return true;
     }
+
+private:
+    bool enabled_ = false;
+    char password_[ADMIN_PASSWORD_MAX + 1] = {};
 };
 
-enum class AdminButtonEvent { None, Reveal, ResetArmed, Reset };
+enum class AdminButtonEvent { None, ResetArmed, Reset };
 
+// BOOT button: hold ADMIN_RESET_HOLD_MS (ResetArmed), then release (Reset).
 class AdminButton {
 public:
     AdminButtonEvent update(bool pressed, uint32_t nowMs) {
@@ -87,9 +91,9 @@ public:
             if (stable_) {
                 pressedAt_ = nowMs;
                 resetSent_ = false;
-            } else {
+            } else if (resetSent_) {
                 // Reboot only after release so BOOT is high at restart.
-                return resetSent_ ? AdminButtonEvent::Reset : AdminButtonEvent::Reveal;
+                return AdminButtonEvent::Reset;
             }
         }
         if (stable_ && !resetSent_ && nowMs - pressedAt_ >= ADMIN_RESET_HOLD_MS) {
@@ -104,6 +108,4 @@ private:
     uint32_t changedAt_ = 0, pressedAt_ = 0;
 };
 
-static AdminCredentials adminCredentials;
-// Shared only for suppressing screenshots while the TFT contains a secret.
-static std::atomic<bool> adminCredentialsVisible{false};
+static AdminAccess adminAccess;

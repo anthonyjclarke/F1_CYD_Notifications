@@ -21,12 +21,12 @@ On boot, the firmware performs this sequence:
 5. Initialize RGB status LED (active-low).
 6. Mount LittleFS and load config from `/config.json` (or defaults if missing/invalid).
 7. Apply configured brightness.
-8. Enable Wi-Fi RF and load or generate a unique administrator password in NVS. Connect Wi-Fi via WiFiManager (`F1-Display`, timeout from `WIFI_TIMEOUT_SEC`), protecting the setup AP with that password and showing it locally when the portal is active. The portal accepts Wi-Fi and timezone; Telegram is configured through authenticated Settings. Reboots on connection failure.
+8. Load the web login setting from NVS (`f1-admin`; off with password `Password` by default). Connect Wi-Fi via WiFiManager (`F1-Display`, timeout from `WIFI_TIMEOUT_SEC`); the setup AP is open, or uses the login password when login is on. The portal accepts Wi-Fi and timezone; Telegram is configured in Settings. Reboots on connection failure.
 9. Sync NTP/timezone (`initTime`).
 10. Fetch F1 schedule from network; fallback to cached schedule from `/races.json`.
 11. Report Telegram enablement (sends use stateless HTTPS; no client initialization).
 12. Start Async web server + ElegantOTA.
-13. Clear the status LED. On first administrator setup, show the local credentials for 20 seconds, then show the title and credits intro after all boot data fetches: `F1 CYD Notifications` and firmware version above the existing car-and-smoke strip; creator Anthony Clarke and data sources sportstimes / Jolpica below it. Play one `ON_NOW_ANIMATION_MS` pass (4.2 seconds) before entering the normal display phase automatically.
+13. Clear the status LED, then show the title and credits intro after all boot data fetches: `F1 CYD Notifications` and firmware version above the existing car-and-smoke strip; creator Anthony Clarke and data sources sportstimes / Jolpica below it. Play one `ON_NOW_ANIMATION_MS` pass (4.2 seconds) before entering the normal display phase automatically.
 
 The intro renders cooperatively in the main loop using the existing animation cadence and scanline buffer. Serial Improv, time maintenance, screenshots and OTA continue to be serviced; synchronous runtime network jobs wait until the intro ends. Normal rotation starts with a full redraw and a fresh interval. A live session then receives its own complete animation pass. The existing Wi-Fi/IP splash and boot status messages remain before the intro.
 
@@ -35,7 +35,7 @@ Improv serial provisioning uses a fixed 128-byte receive buffer and accepts RPC 
 ### 2.2 Data Sources and Race Model
 - Schedule source: `https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/<year>.json`
 - Results/standings source: `https://api.jolpi.ca/ergast/f1/<year>`
-- `<year>` is the active season (`season` in `/config.json`, default `DEFAULT_SEASON`).
+- `<year>` is the active season (`season` in `/config.json`, default `DEFAULT_SEASON`). Rollover walkthrough: `docs/SEASON_ROLLOVER.md`.
 
 Schedule parse behavior:
 - Loads race fields: name, location, round, slug, sessions.
@@ -141,17 +141,18 @@ Server:
 - Root UI is embedded in firmware (`INDEX_HTML` in PROGMEM).
 - ElegantOTA mounted at `/update`.
 
-Schedule viewing is public; settings, diagnostics, screenshots, Telegram actions and OTA require username `admin` and the device-unique password. An early handler guard runs at header completion before body/upload callbacks, with ElegantOTA native authentication enabled too. Protected mutations and OTA start require same-origin evidence or the explicit non-browser request marker. Transfer-encoded bodies are rejected; declared bodies are bounded to 2,048 bytes for management or 2 MiB for OTA. See `docs/ADMIN_ACCESS.md` for exact policy and verification limits.
+Web login is optional and off by default. When on (Settings → Security, `POST /api/access`), settings, diagnostics, screenshots, Telegram actions and OTA require username `admin` and the configured password (8–63 characters, default `Password`); schedule viewing stays public. The change applies immediately, including ElegantOTA's own authentication. An early handler guard runs at header completion before body/upload callbacks. Whether or not login is on, state changes require same-origin evidence or the explicit non-browser request marker, transfer-encoded bodies are rejected, and declared bodies are bounded to 2,048 bytes for management or 2 MiB for OTA. See `docs/ADMIN_ACCESS.md`.
 
-BOOT press/release reveals the password locally for 20 seconds. Holding BOOT for five seconds arms recovery; release resets only `f1-admin/password` in NVS and restarts. Stored Wi-Fi, firmware settings and notification history are preserved. The password is immutable while the server runs, and management access stays closed if it cannot be durably stored. Every TFT capture path is blocked while credentials are visible.
+Holding BOOT for five seconds shows a reset prompt; release turns login off, restores the default password (removes `f1-admin/auth`) and restarts. Stored Wi-Fi, firmware settings and notification history are preserved. A short press does nothing.
 
 Endpoints:
 - `GET /` web UI.
 - `GET /favicon.ico` empty public icon response.
 - `GET /api/info` minimal public firmware/time status for schedule viewers.
-- `GET /api/admin` authenticated access probe for management tabs.
+- `GET /api/admin` access probe for management tabs (prompts for sign-in when login is on).
+- `POST /api/access` set web login on/off (`auth=1|0`) and optionally a new `password`.
 - `GET /logo.raw` RGB565 F1 logo bytes.
-- `GET /api/config` current config JSON.
+- `GET /api/config` current config JSON, including `auth` (web login on/off).
 - `POST /api/config` update timezone, NTP, Telegram credentials, brightness; saves config; applies brightness; a changed timezone/NTP server is applied by the main loop (no NTP wait); queues a Telegram confirmation message when credentials change (`telegramTestQueued`).
 - `GET /api/telegram/status` Telegram configured, saved last message, `pending` and `lastResult` (-1 none, 0 failed, 1 sent) of the queued web request.
 - `POST /api/telegram/test` queue a Telegram verification message (`202`).
@@ -190,7 +191,7 @@ Schedule tab, season panel (titled with the active year):
 - Target board: ESP32 dev profile for CYD ESP32-2432S028R.
 - Display: ILI9341 320x240 landscape.
 - Touch input is unused; touch initialization, polling, calibration and build flags are removed.
-- BOOT button: GPIO0, sampled after firmware startup for administrator reveal/recovery.
+- BOOT button: GPIO0, sampled after firmware startup for web login reset.
 - LED: onboard RGB, active-low.
 - Storage: LittleFS (`min_spiffs.csv` partition).
 
@@ -242,7 +243,7 @@ Defaults when config missing/invalid:
 - GitHub schedule fetch uses HTTPS with certificate verification disabled (`setInsecure()`).
 - Telegram client uses HTTPS with certificate verification disabled (`setInsecure()`).
 - Jolpica API calls use HTTPS with certificate verification disabled (`setInsecure()`).
-- Schedule viewing is public; management APIs and ElegantOTA require the device administrator password over local HTTP (see section 2.7 and `docs/ADMIN_ACCESS.md`).
+- Web login is off by default: the web UI, APIs and OTA are open to the local network until it is turned on; then management and OTA use HTTP Digest over local HTTP (see section 2.7 and `docs/ADMIN_ACCESS.md`).
 
 ### 3.8 Known Functional Gaps
 - No dedicated display state when there is neither a fetched nor a cached schedule.

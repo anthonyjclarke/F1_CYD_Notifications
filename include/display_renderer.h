@@ -57,8 +57,8 @@ void drawSplashScreen() {
     tft.setFreeFont(&FreeSans9pt7b);
     tft.setTextColor(COLOR_SESSION_TEXT);
     tft.drawString("Connecting to WiFi...", SCREEN_WIDTH / 2, 148);
-    char verBuf[24];
-    snprintf(verBuf, sizeof(verBuf), "v%s", FIRMWARE_VERSION);
+    char verBuf[40];
+    snprintf(verBuf, sizeof(verBuf), "v%s  |  %u season", FIRMWARE_VERSION, (unsigned)DEFAULT_SEASON);
     tft.drawString(verBuf, SCREEN_WIDTH / 2, 220);
 }
 
@@ -79,34 +79,35 @@ void drawStartupScreen() {
 
     tft.drawString("Created by " PROJECT_AUTHOR, SCREEN_WIDTH / 2, 174);
     tft.drawString("Data: sportstimes / Jolpica", SCREEN_WIDTH / 2, 196);
+
+    // Release marker: the season this build was released for (DEFAULT_SEASON)
+    char seasonBuf[16];
+    snprintf(seasonBuf, sizeof(seasonBuf), "%u SEASON", (unsigned)DEFAULT_SEASON);
+    tft.setFreeFont(&FreeSansBold9pt7b);
+    int16_t pillW = tft.textWidth(seasonBuf) + 24;
+    tft.fillRoundRect((SCREEN_WIDTH - pillW) / 2, 213, pillW, 22, 11, COLOR_F1_RED);
+    tft.setTextColor(COLOR_HEADER_TEXT);
+    tft.drawString(seasonBuf, SCREEN_WIDTH / 2, 224);
 }
 
 // --- Schedule Table ---
 
-// Local-only access screen. The caller suppresses every screenshot path before
-// drawing and clears the entire TFT before allowing screenshots again.
-void drawAdminAccessScreen(const char* password, bool durable, bool resetPending = false) {
+// BOOT held for ADMIN_RESET_HOLD_MS: confirm before the web login is reset on release.
+void drawAdminResetScreen(bool failed) {
     tft.fillScreen(COLOR_BG);
     tft.fillRect(0, 0, SCREEN_WIDTH, 24, COLOR_F1_RED);
     tft.setTextDatum(MC_DATUM);
     tft.setFreeFont(&FreeSansBold9pt7b);
     tft.setTextColor(COLOR_TEXT);
-    tft.drawString(durable ? "DEVICE ACCESS" : "ADMIN STORAGE ERROR", SCREEN_WIDTH / 2, 12);
-    tft.setFreeFont(&FreeSans9pt7b);
-    tft.drawString(durable ? "Username: " ADMIN_USERNAME : "Password could not be saved", SCREEN_WIDTH / 2, 44);
-    tft.drawString("Password (join both lines)", SCREEN_WIDTH / 2, 70);
-    char first[17], second[17];
-    snprintf(first, sizeof(first), "%.16s", password);
-    snprintf(second, sizeof(second), "%.16s", password + 16);
-    tft.setFreeFont(&FreeSansBold12pt7b);
-    tft.setTextColor(COLOR_HIGHLIGHT);
-    tft.drawString(first, SCREEN_WIDTH / 2, 96);
-    tft.drawString(second, SCREEN_WIDTH / 2, 122);
+    tft.drawString("RESET WEB LOGIN", SCREEN_WIDTH / 2, 12);
+    tft.setFreeFont(&FreeSans12pt7b);
+    tft.setTextColor(failed ? COLOR_F1_RED : COLOR_HIGHLIGHT);
+    tft.drawString(failed ? "Reset failed" : "Release BOOT now", SCREEN_WIDTH / 2, 90);
     tft.setFreeFont(&FreeSans9pt7b);
     tft.setTextColor(COLOR_TEXT);
-    tft.drawString("Setup WiFi: " WIFI_AP_NAME, SCREEN_WIDTH / 2, 156);
-    tft.drawString("BOOT: show password", SCREEN_WIDTH / 2, 184);
-    tft.drawString(resetPending ? "Release BOOT to reset" : "Hold BOOT 5s: reset password", SCREEN_WIDTH / 2, 208);
+    tft.drawString("Login turns off and the password", SCREEN_WIDTH / 2, 140);
+    tft.drawString("returns to \"" ADMIN_DEFAULT_PASSWORD "\". WiFi and", SCREEN_WIDTH / 2, 162);
+    tft.drawString("settings are kept. Restarts after.", SCREEN_WIDTH / 2, 184);
 }
 
 void drawScheduleTable(RaceData& race) {

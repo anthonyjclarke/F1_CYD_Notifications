@@ -38,7 +38,7 @@ F1 race schedule display and Telegram notification system for ESP32-2432S028R. F
 - `/telegram_last.txt` — last successfully sent Telegram message for Web UI resend
 - `/results.json` — defined but unused
 - Notifications: per-round sent bitmask persisted (not re-sent across reboots)
-- NVS namespace `f1-admin`, key `password` — administrator password; BOOT long-press deletes only this key
+- NVS namespace `f1-admin`: `auth` (bool, login required) + `password` (8–63 chars). Missing `auth` ⇒ defaults written: login off, `Password` (first boot, BOOT reset, 0.10.0 upgrade). BOOT long-press deletes only `auth`. `adminAccess` is changed only from web handlers (AsyncTCP task) after `setup()` – keep it that way or add locking.
 
 ## Architecture Notes
 - **Display state machine** (`determinePhase()`): Maps time vs race timestamps to three modes: idle (single countdown), race-week (8s rotation: COUNTDOWN→EVENT_DETAILS→SCHEDULE; adds WINNER→DRIVERS→CONSTRUCTORS if results cached), post-race (10s rotation: WINNER→DRIVERS→CONSTRUCTORS→NEXT_RACE for 3 days). Respects `FORCE_POST_RACE_TEST_DISPLAYS` compile flag to bypass time logic.

@@ -46,11 +46,11 @@ The user reports nonfunctional touch and explicitly requests its removal. Touch 
 
 ## Outstanding Findings
 
-### High – Management access changes await hardware qualification
+### High – Management access is open by default
 
-P1.2 now implements per-device administrator credentials, header-time protection of management routes and uploads, ElegantOTA native authentication and a password-protected setup AP. Public schedule viewing uses a minimal status endpoint rather than diagnostics. BOOT reveal/reset and screenshot suppression keep credential setup/recovery local. Host tests cover the credential, button and early-guard policy, but native browser/Digest, provisioning, OTA, capture blocking and physical recovery still require device qualification. This finding remains open pending that acceptance; see `docs/ADMIN_ACCESS.md`.
+By user decision (0.11.0) the web login is optional and off by default, with default password `Password`. Until a user turns it on in Settings, anyone on the LAN can change settings, read the Telegram token and upload firmware. When on, the header-time guard and ElegantOTA native authentication apply HTTP Digest; origin/CSRF and body-size checks apply either way. Host tests cover the store, BOOT reset and guard; browser sign-in, hotspot password and physical recovery still need device checks. See `docs/ADMIN_ACCESS.md`.
 
-`GET /api/config` still returns the Telegram token to authenticated administrators. P1.3 must remove that read, preserve a saved token on blank replacement, add explicit clear and validate fields. The early request guard already rejects mismatched origins and unsupported/oversized bodies. Shared configuration/filesystem ownership remains Phase 2 work. HTTP authentication does not encrypt browser traffic; outbound HTTPS verification is a separate remaining finding below.
+`GET /api/config` still returns the Telegram token (to anyone while login is off). P1.3 must remove that read, preserve a saved token on blank replacement, add explicit clear and validate fields. The early request guard already rejects mismatched origins and unsupported/oversized bodies. Shared configuration/filesystem ownership remains Phase 2 work. HTTP authentication does not encrypt browser traffic; outbound HTTPS verification is a separate remaining finding below.
 
 ### Medium – HTTPS peer verification is disabled
 

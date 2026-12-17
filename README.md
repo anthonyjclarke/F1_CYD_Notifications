@@ -121,71 +121,121 @@ pio device monitor -b 115200
 
 ## First Boot and Setup
 
-1. The device generates a unique password and displays it locally. Join the two password lines without spaces.
-2. If Wi-Fi is not configured, join `F1-Display` using that password and provide Wi-Fi credentials. Timezone is optional in the portal; Telegram settings are entered later.
-3. Open `http://f1.local/` (or `http://<device-ip>/`). Schedule viewing is public; Settings, diagnostics and OTA require username `admin` and the displayed password.
-4. After startup, press and release BOOT to show the password for 20 seconds. Hold BOOT for five seconds, then release, to reset only the administrator password and restart. Wi-Fi, settings and notification history are preserved.
+1. If Wi-Fi is not configured, join the open `F1-Display` hotspot and provide Wi-Fi credentials. Timezone is optional in the portal; Telegram settings are entered later.
+2. Open `http://f1.local/` (or `http://<device-ip>/`). There is no login by default.
+3. Optional: in **Settings → Security**, tick **Require login** and set a password (default `Password`). Settings, diagnostics and OTA then ask for username `admin`; the schedule stays public.
+4. Forgotten the password? After startup, hold BOOT for five seconds, then release: login turns off, the password returns to `Password` and the device restarts. Wi-Fi, settings and notification history are kept.
 
-Existing devices keep their Wi-Fi and configuration when upgrading. The first upgrade displays the new administrator password before the startup animation. See [Administrator access and recovery](docs/ADMIN_ACCESS.md) for the local HTTP trust model and hardware checks still pending.
+Existing devices keep their Wi-Fi and configuration when upgrading. See [Web login and recovery](docs/ADMIN_ACCESS.md).
 
 ## TFT Screens
 
-Captured from the device TFT output.
+![All TFT screens](./images/tft/all_screens.png)
 
-### Startup 
+Every image here is drawn by the firmware's own rendering code (`include/display_renderer.h`) using real data: the 2027 Bahrain sprint weekend and the 2026 season results, in the Australia/Sydney time zone. [`tools/screens/render_screens.py`](tools/screens/render_screens.py) compiles the renderer on the host against a pixel-accurate TFT_eSPI stand-in and the real fonts. Its output is pixel-identical to screenshots taken on the device (`--compare` checks this), so screens that only appear during a race weekend can be refreshed at any time.
 
-![Startup](./images/STARTUP.jpg)
+### Startup
 
-### Race Week Countdown
+| Boot splash | Startup credits |
+| :---: | :---: |
+| <img src="./images/tft/01_boot_splash.png" width="320" alt="Boot splash"> | <img src="./images/tft/02_startup.gif" width="320" alt="Startup credits with the car pass"> |
 
-![Race Week Countdown](./images/RACE_WEEK_COUNTDOWN.jpg)
+The red badge shows the season the release was built for (`DEFAULT_SEASON`).
 
-### Race Schedule
+### Race week
 
-![Race Schedule](./images/F1_RACE_SCHEDULE.jpg)
+| Countdown | Race details |
+| :---: | :---: |
+| <img src="./images/tft/03_race_week_countdown.png" width="320" alt="Race week countdown"> | <img src="./images/tft/04_race_details.png" width="320" alt="Race details"> |
+| **Schedule** | **Session starting soon** |
+| <img src="./images/tft/05_race_schedule.png" width="320" alt="Race schedule"> | <img src="./images/tft/06_session_starting_soon.png" width="320" alt="Session starting soon"> |
+
+### Session on now
+
+<img src="./images/tft/07_session_on_now.gif" width="320" alt="Session on now with the car pass">
+
+### After the race
+
+| Race result | Driver standings | Constructor standings |
+| :---: | :---: | :---: |
+| <img src="./images/tft/08_race_result.png" width="260" alt="Race result"> | <img src="./images/tft/09_driver_standings.png" width="260" alt="Driver standings"> | <img src="./images/tft/10_constructor_standings.png" width="260" alt="Constructor standings"> |
+
+### Off-season
+
+| Season champions | Next season countdown | Calendar not yet published |
+| :---: | :---: | :---: |
+| <img src="./images/tft/11_season_champions.png" width="260" alt="Season champions"> | <img src="./images/tft/14_next_season.png" width="260" alt="Next season countdown"> | <img src="./images/tft/15_next_season_unpublished.png" width="260" alt="Next calendar not yet published"> |
+
+The off-season rotation also shows the final race result and the final driver and constructor standings (`FINAL ... STANDINGS` titles). See [Season rollover](docs/SEASON_ROLLOVER.md).
+
+To refresh the images after a display change:
+
+```bash
+python3 tools/screens/render_screens.py
+```
 
 ## Display State Flow
 
-Phase detection runs every loop tick via `determinePhase()`. Conditions are checked in priority order:
+Phase detection runs every loop tick via `determinePhase()`. Off-season takes priority, then post-race, then race week; otherwise the display is idle.
 
-```text
-Priority 1 — POST-RACE
-  Condition: secsAfterGP >= 0 AND daysAfterGP < POST_RACE_DAYS (config.h: 3)
-  Rotation:  POST_RACE_ROTATE_MS per screen (config.h: 10 000 ms)
-  Sequence:  POST_RACE_WINNER → POST_RACE_DRIVERS → POST_RACE_CONSTRUCTORS
-               → POST_RACE_NEXT_RACE → (loop)
-  Exit:      after POST_RACE_DAYS (3) days past GP start → back to IDLE
-             (checkPostRaceExpiry() immediately re-fetches schedule on exit)
-
-Priority 2 — RACE WEEK
-  Condition: daysToFirst >= 0 AND daysToFirst <= COUNTDOWN_WEEK_DAYS (config.h: 7)
-  Rotation:  DISPLAY_ROTATE_MS per screen (config.h: 8 000 ms)
-
-  Standard (no previous-race results available):
-    RACE_WEEK_COUNTDOWN → RACE_WEEK_EVENT_DETAILS → RACE_WEEK_SCHEDULE → (loop)
-
-  Combined (previous-race results available):
-    RACE_WEEK_COUNTDOWN → RACE_WEEK_EVENT_DETAILS → RACE_WEEK_SCHEDULE
-      → POST_RACE_WINNER → POST_RACE_DRIVERS → POST_RACE_CONSTRUCTORS → (loop)
-
-Priority 3 — IDLE
-  Condition: none of the above apply (between race weeks)
-  Display:   single RACE_WEEK_COUNTDOWN screen, countdown digits refresh
-             every COUNTDOWN_UPDATE_MS (config.h: 1 000 ms)
+```mermaid
+stateDiagram-v2
+    direction TB
+    state "Idle: countdown to next race" as Idle
+    state "Race week (8 s per screen)" as RaceWeek {
+        direction LR
+        Countdown --> Details
+        Details --> Schedule
+        Schedule --> Countdown
+        Schedule --> Results: previous results cached
+        Results --> Countdown
+    }
+    state "Post-race (10 s per screen, 3 days)" as PostRace {
+        direction LR
+        Winner --> Drivers
+        Drivers --> Constructors
+        Constructors --> NextRace
+        NextRace --> Winner
+    }
+    state "Off-season (10 s per screen)" as OffSeason {
+        direction LR
+        Champions --> FinalResult
+        FinalResult --> FinalDrivers
+        FinalDrivers --> FinalConstructors
+        FinalConstructors --> NextSeason
+        NextSeason --> Champions
+    }
+    Idle --> RaceWeek: first session within 7 days
+    RaceWeek --> PostRace: GP start + 2 h
+    PostRace --> Idle: 3 days after the GP
+    PostRace --> RaceWeek: next race week already started
+    RaceWeek --> OffSeason: final GP + 2 h
+    OffSeason --> RaceWeek: next opener within 7 days
 ```
+
+`Results` in race week is the combined rotation: race result, driver standings, then constructor standings for the previous race. A live session replaces the countdown with the *Session on now* car view until the session's nominal end.
+
+| Phase       | Condition                                          | Rotation                            |
+| :---------- | :------------------------------------------------- | :---------------------------------- |
+| Off-season  | Final GP finished, or next opener > 7 days away    | `POST_RACE_ROTATE_MS` (10 s)        |
+| Post-race   | GP start + 2 h until `POST_RACE_DAYS` (3) later    | `POST_RACE_ROTATE_MS` (10 s)        |
+| Race week   | First session within `COUNTDOWN_WEEK_DAYS` (7)     | `DISPLAY_ROTATE_MS` (8 s)           |
+| Idle        | None of the above                                  | Single countdown, updated each 1 s  |
 
 **Screen descriptions:**
 
-| State | Screen |
-|---|---|
-| `STATE_IDLE` | Countdown to next race (days / HH:MM:SS) with F1 logo |
-| `STATE_RACE_WEEK_COUNTDOWN` | Same countdown, updates every second; "On Now" car view during live sessions |
-| `STATE_RACE_WEEK_EVENT_DETAILS` | Round N · race name · location · date range · Sprint/Standard badge · first session and GP times |
-| `STATE_RACE_WEEK_SCHEDULE` | Full session table with day, local time, and session type |
-| `STATE_POST_RACE_WINNER` | Top-5 race result with driver names and constructors |
-| `STATE_POST_RACE_DRIVERS` | Driver championship standings (top `STANDINGS_TOP_N`) |
-| `STATE_POST_RACE_CONSTRUCTORS` | Constructor championship standings (top `STANDINGS_TOP_N`) |
-| `STATE_POST_RACE_NEXT_RACE` | Countdown to next race (same as IDLE view) |
+| State                            | Screen                                                       |
+| :------------------------------- | :----------------------------------------------------------- |
+| `STATE_IDLE`                     | Countdown to next race (days) with F1 logo                   |
+| `STATE_RACE_WEEK_COUNTDOWN`      | Days, then HH:MM:SS on session day; car view when live       |
+| `STATE_RACE_WEEK_EVENT_DETAILS`  | Round, name, dates, sprint/standard, first session and GP    |
+| `STATE_RACE_WEEK_SCHEDULE`       | Session table with day and local time                        |
+| `STATE_POST_RACE_WINNER`         | Top-five race result with constructors                       |
+| `STATE_POST_RACE_DRIVERS`        | Driver standings (top `STANDINGS_TOP_N`)                     |
+| `STATE_POST_RACE_CONSTRUCTORS`   | Constructor standings (top `STANDINGS_TOP_N`)                |
+| `STATE_POST_RACE_NEXT_RACE`      | Countdown to the next race                                   |
+| `STATE_SEASON_CHAMPIONS`         | Drivers' and constructors' champions of the season           |
+| `STATE_SEASON_NEXT`              | Next season's opener countdown, or "not yet published"       |
 
 Screens advance automatically using the active phase's rotation interval or animation completion. Touch input is unused.
 
@@ -209,7 +259,7 @@ Screens advance automatically using the active phase's rotation interval or anim
 ### Main loop periodic tasks
 
 - `events()` for ezTime maintenance
-- BOOT button handling for local password reveal/recovery
+- BOOT button handling for web login reset
 - Display render/update state machine
 - Notifications check every **60s**
 - Post-race results polling every **30m** (active window only)
@@ -229,7 +279,7 @@ Screens advance automatically using the active phase's rotation interval or anim
 
 ### End of season
 
-After the final GP the display shows an off-season rotation (10 s each): World Champions → final race result → final driver standings → final constructor standings → next season. The next-season screen says the calendar is not yet published, or counts down to the opener's first practice once it is. The normal race-week rotation returns in the opener's race week. Telegram sends one end-of-season summary and one "calendar published" message per season.
+After the final GP the display shows an off-season rotation (10 s each): World Champions → final race result → final driver standings → final constructor standings → next season. The next-season screen says the calendar is not yet published, or counts down to the opener's first practice once it is. The normal race-week rotation returns in the opener's race week. Telegram sends one end-of-season summary and one "calendar published" message per season. The whole changeover is automatic; see [Season rollover](docs/SEASON_ROLLOVER.md) for the timeline, reboots, fresh installs and checks.
 
 ## Telegram Notifications
 
@@ -258,10 +308,10 @@ Each notification is sent once per race: a bitmask saved to config right after e
 
 A light, single-page UI with three tabs. The status bar under the header shows connection, firmware version and NTP state, refreshed every 10 s.
 
-The Schedule tab is public. Opening either management tab triggers the browser's administrator sign-in dialog; the password is shown only on the TFT. Screenshots are blocked while that local password screen is visible.
+With the optional web login on (Settings → Security), the Schedule tab stays public and opening either management tab shows the browser's sign-in dialog (username `admin`).
 
 - **Schedule** – cards for the next session (live countdown), Grand Prix time and races left; the post-race podium; this weekend's sessions; and the season panel (below).
-- **Settings** – timezone and NTP server, display brightness (0 = auto), Telegram bot token and chat ID with test / resend.
+- **Settings** – timezone and NTP server, display brightness (0 = auto), Telegram bot token and chat ID with test / resend, and the optional web login (on/off and password).
 - **System / Diagnostics** – firmware, network, hardware, system and F1-data panels, plus OTA update, TFT screenshot and serial debug level.
 
 The open tab is kept in the URL (`/#sch`, `/#cfg`, `/#diag`). The status bar can be dismissed with ×; it reappears by itself if the device is unreachable or NTP isn't synced.
@@ -275,25 +325,13 @@ The **season** panel (titled with the active year) at the bottom of the Schedule
 
 Winners and standings come from the Jolpica F1 API and are fetched by the browser, not the device, so they add no load or memory use on the ESP32. They reload with **Refresh**. A footnote shows which round the standings are after.
 
-### Schedule
+| Schedule | Settings | System / Diagnostics |
+| :---: | :---: | :---: |
+| [<img src="./images/WebUI_Schedule.jpg" width="260" alt="Web UI Schedule">](./images/WebUI_Schedule.jpg) | [<img src="./images/WebUI_Settings.jpg" width="260" alt="Web UI Settings">](./images/WebUI_Settings.jpg) | [<img src="./images/WebUI_Diagnostics.jpg" width="260" alt="Web UI System / Diagnostics">](./images/WebUI_Diagnostics.jpg) |
+| **Driver standings** | **Constructor standings** | |
+| [<img src="./images/WebUI_Drivers.jpg" width="260" alt="Web UI Driver standings">](./images/WebUI_Drivers.jpg) | [<img src="./images/WebUI_Constructors.jpg" width="260" alt="Web UI Constructor standings">](./images/WebUI_Constructors.jpg) | |
 
-![Web UI Schedule](./images/WebUI_Schedule.jpg)
-
-### Driver standings
-
-![Web UI Driver standings](./images/WebUI_Drivers.jpg)
-
-### Constructor standings
-
-![Web UI Constructor standings](./images/WebUI_Constructors.jpg)
-
-### Settings
-
-![Web UI Settings](./images/WebUI_Settings.jpg)
-
-### System / Diagnostics
-
-![Web UI System / Diagnostics](./images/WebUI_Diagnostics.jpg)
+Click an image for full size. [`tools/screens/render_webui.py`](tools/screens/render_webui.py) captures them from the firmware's own page using the device's public schedule data and live Jolpica standings. Settings and Diagnostics show placeholder values (device name, IP, MAC, Wi-Fi), and the Telegram fields are empty.
 
 ## Web UI and API
 
@@ -393,7 +431,7 @@ Change at runtime from web UI or `/api/debug`.
 
 ## Known Limitations
 
-- Administrator access uses HTTP on the local network; see [docs/ADMIN_ACCESS.md](docs/ADMIN_ACCESS.md) for the trust model
+- Web login is off by default; when on it uses HTTP Digest on the local network (no TLS) – see [docs/ADMIN_ACCESS.md](docs/ADMIN_ACCESS.md)
 - No dedicated "no schedule" screen if the first boot has neither network nor a cached schedule
 - Some network clients currently use insecure TLS mode
 
@@ -407,8 +445,9 @@ Change at runtime from web UI or `/api/debug`.
 - `include/web_server.h` local web UI + API + OTA
 - `include/config_manager.h` LittleFS config/cache I/O
 - `include/time_utils.h` NTP/timezone/countdown helpers
-- `include/admin_access.h` / `include/admin_web_access.h` administrator credentials, BOOT button and request guard
+- `include/admin_access.h` / `include/admin_web_access.h` optional web login, BOOT reset and request guard
 - `tests/host/`, `tests/admin/`, `tests/improv/` host-side regression checks
+- `tools/screens/` renders every TFT screen for the docs into `images/tft/`
 
 ## Acknowledgements
 
@@ -419,5 +458,7 @@ Change at runtime from web UI or `/api/debug`.
 ## Related Docs
 
 - Functional/operational detail: [FUNCTIONAL_SPEC.md](./FUNCTIONAL_SPEC.md)
+- End of season and next-season switch: [docs/SEASON_ROLLOVER.md](docs/SEASON_ROLLOVER.md)
+- Web login and recovery: [docs/ADMIN_ACCESS.md](docs/ADMIN_ACCESS.md)
 - Change history: [CHANGELOG.md](./CHANGELOG.md)
 - Project notes: [CLAUDE.md](./CLAUDE.md)

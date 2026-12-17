@@ -27,14 +27,12 @@ installer parts never touch. WiFi credentials live in NVS, which an Update
 also leaves alone. A clean install with the erase question answered yes
 wipes both; LittleFS formats itself on the next boot.
 
-From 0.10.0 the firmware also stores its administrator password in
-the `f1-admin` NVS namespace. Application updates preserve it. First upgrade
-creates a device-unique password shown on the TFT; web OTA then requires
-username `admin` and that password. The `F1-Display` setup hotspot uses the
-same password. BOOT provides local reveal/recovery without erasing settings;
-see [Administrator access](ADMIN_ACCESS.md). These access/recovery changes
-still need device qualification; historical smoke-test passes below do not
-validate them.
+The firmware also keeps an optional web login in the `f1-admin` NVS
+namespace, which application updates preserve. It is off by default (from
+0.11.0); when switched on in Settings, web OTA requires username `admin` and
+its password, and the `F1-Display` setup hotspot uses the same password. BOOT
+long-press turns it off without erasing settings; see
+[Web login and recovery](ADMIN_ACCESS.md).
 
 Improv is ticked at the top of `loop()` and from the non-blocking WiFiManager
 portal loop. `setup()` is not ticked after `improvBegin()`: on a provisioned

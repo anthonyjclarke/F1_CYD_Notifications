@@ -43,41 +43,37 @@ bool resultsPollActive            = false;
 bool bootUsedFallbackTime         = false;  // NTP failed in setup(); re-parse once it syncs
 
 static AdminButton adminButton;
-static uint32_t adminScreenStarted = 0;
-static bool startupIntroPending = false;
+static bool adminScreenActive = false;     // BOOT reset prompt owns the TFT
+static bool adminResetFailed = false;
+static uint32_t adminResetFailedAt = 0;
 
-static void showAdminCredentials(bool resetPending = false) {
-    adminCredentialsVisible.store(true);
-    adminScreenStarted = millis();
-    raceAnimation.stop();
-    drawAdminAccessScreen(adminCredentials.password(), adminCredentials.ready(), resetPending);
-}
-
+// Hold BOOT 5 s, then release: web login off, password back to the default, restart.
 static void serviceAdminButton() {
     AdminButtonEvent event = adminButton.update(digitalRead(ADMIN_BUTTON_PIN) == LOW, millis());
-    if (event == AdminButtonEvent::Reset) {
-        if (adminCredentials.resetForNextBoot()) {
-            DBG_INFO("[Admin] Administrator credential reset requested locally; restarting");
+    if (event == AdminButtonEvent::ResetArmed) {
+        adminScreenActive = true;
+        adminResetFailed = false;
+        raceAnimation.stop();
+        drawAdminResetScreen(false);
+    } else if (event == AdminButtonEvent::Reset) {
+        if (AdminAccess::resetForNextBoot()) {
+            DBG_INFO("[Admin] Web login reset locally; restarting");
             ESP.restart();
-        } else {
-            DBG_ERROR("[Admin] Administrator credential reset failed");
-            showAdminCredentials();
-            drawStatusMessage("Password reset failed", 88);
         }
-    } else if (event == AdminButtonEvent::Reveal || event == AdminButtonEvent::ResetArmed) {
-        showAdminCredentials(event == AdminButtonEvent::ResetArmed);
+        DBG_ERROR("[Admin] Web login reset failed");
+        drawAdminResetScreen(true);
+        adminResetFailed = true;
+        adminResetFailedAt = millis();
     }
-    if (adminCredentialsVisible.load() && millis() - adminScreenStarted >= ADMIN_REVEAL_MS) {
-        if (startupIntroPending || startupDisplayActive) {
+    if (adminResetFailed && millis() - adminResetFailedAt >= ADMIN_MESSAGE_MS) {
+        adminResetFailed = false;
+        adminScreenActive = false;
+        if (startupDisplayActive) {
             startStartupDisplay();
-            startupIntroPending = false;
         } else {
             lastDisplayChange = millis();
             requestRedraw();
-            updateDisplay(getCurrentRace());
         }
-        // Above draw clears all credentials before captures are allowed again.
-        adminCredentialsVisible.store(false);
     }
 }
 
@@ -324,7 +320,7 @@ void setup() {
     // Web installer over USB: answers ESP Web Tools from here on. See improv_setup.h.
     improvBegin();
     delay(500);
-    DBG_INFO("=== F1 CYD Notifications v%s ===", FIRMWARE_VERSION);
+    DBG_INFO("=== F1 CYD Notifications v%s - %u season release ===", FIRMWARE_VERSION, (unsigned)DEFAULT_SEASON);
     DBG_INFO("Running from %s", esp_ota_get_running_partition()->label);
     DBG_INFO("[Main] Debug level: %d", debugLevel);
 
@@ -439,12 +435,7 @@ void setup() {
     // 12. Play the title/credits intro after all blocking boot fetches.
     setLED(false, false, false);  // LED off
     DBG_INFO("[Main] 12/12 Starting title and credits animation");
-    if (adminCredentials.created() || !adminCredentials.ready()) {
-        startupIntroPending = true;
-        showAdminCredentials();
-    } else {
-        startStartupDisplay();
-    }
+    startStartupDisplay();
 
     DBG_INFO("[Main] Setup complete");
     DBG_INFO("[Main] Free heap: %u bytes", ESP.getFreeHeap());
@@ -462,12 +453,12 @@ void loop() {
     events();
 
     serviceAdminButton();
-    // Credentials temporarily own the TFT; all rendering stays in this context.
-    if (!adminCredentialsVisible.load()) updateDisplay(getCurrentRace());
+    // The BOOT reset prompt temporarily owns the TFT; all rendering stays in this context.
+    if (!adminScreenActive) updateDisplay(getCurrentRace());
 
 #if SCREENSHOT_STARTUP_CAPTURES
     static bool bootReadyCaptured = false;
-    if (!startupIntroPending && !startupDisplayActive && !adminCredentialsVisible.load() && !bootReadyCaptured) {
+    if (!startupDisplayActive && !adminScreenActive && !bootReadyCaptured) {
         captureScreenshotNow("boot_ready");
         bootReadyCaptured = true;
     }
@@ -479,7 +470,7 @@ void loop() {
 
     // Keep servicing serial, time, screenshots and OTA during the intro.
     // Defer synchronous runtime network jobs until its pass has finished.
-    if (startupDisplayActive || adminCredentialsVisible.load()) {
+    if (startupDisplayActive || adminScreenActive) {
         ElegantOTA.loop();
         yield();
         return;
