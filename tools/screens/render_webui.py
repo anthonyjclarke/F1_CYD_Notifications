@@ -43,6 +43,13 @@ def index_html():
     return src[start:src.index(')rawliteral"', start)].replace("</body>", INJECT + "</body>")
 
 
+def firmware_version():
+    for line in (ROOT / "include/config.h").read_text().splitlines():
+        if line.startswith("#define FIRMWARE_VERSION "):
+            return line.split('"')[1]
+    raise ValueError("FIRMWARE_VERSION missing from include/config.h")
+
+
 def fetch(device, path):
     with urllib.request.urlopen(f"http://{device}{path}", timeout=10) as r:
         return r.read()
@@ -107,6 +114,7 @@ def main():
     args = parser.parse_args()
 
     info = json.loads(fetch(args.device, "/api/info"))
+    info["fw"] = firmware_version()  # the page documents this source, not what the board runs
     schedule = fetch(args.device, "/api/schedule")
     status, config = placeholders(info, json.loads(schedule))
     js = "application/json"

@@ -17,7 +17,7 @@ Version scheme: `MAJOR.MINOR.PATCH`
 
 ## [Unreleased]
 
-## [0.11.0] Unreleased
+## [0.11.0] 17-12-2026
 
 ### Added
 
