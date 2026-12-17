@@ -1,94 +1,57 @@
-# Telegram Notification Setup Guide
+# Telegram Setup
 
-This guide explains how to configure Telegram notifications for this project (`F1 CYD Notifications`) by calling the Telegram Bot API `sendMessage` method directly over HTTPS.
+F1 CYD Notifications sends alerts to Telegram by calling the Bot API `sendMessage` method directly over HTTPS. You need your own bot and the chat ID it should post to. Telegram is optional: the display works without it.
 
-## 1. What This Project Uses Telegram For
+---
 
-In this firmware, Telegram is used to **send outbound notifications**:
-- Race week notification
-- Pre-session notifications (1 hour before)
-- Race result notification
-- End-of-season summary and next-season calendar published
-- Manual verification message from the Web UI
-- Manual resend of the last successfully sent Telegram message
+## What the Device Sends
 
-This project does **not** currently read inbound Telegram commands/messages.
+- A race-week message
+- A reminder one hour before Sprint Qualifying, Sprint, Qualifying and the Race
+- The race result once the data is available
+- An end-of-season summary, once per season, after the final race's results and standings are loaded
+- A "calendar published" message when next year's schedule appears on the sportstimes feed (once per season; folded into the summary if the calendar is already out by then)
+- A test message and a resend of the last message, on request from the web UI
 
-## 2. Prerequisites
+The bot only sends. It doesn't read commands or messages from Telegram.
 
-- A Telegram account
-- Device connected to Wi-Fi
-- Valid time sync (NTP) recommended
-- Telegram bot token and chat ID
+Each message is one HTTPS POST with `parse_mode=Markdown`. If Telegram rejects the Markdown (HTTP 400), the device resends it once as plain text.
 
-Messages are sent with `parse_mode=Markdown`, one HTTPS POST per attempt. If Telegram rejects the Markdown (HTTP 400), the message is resent as plain text.
+---
 
-## 3. Create a Telegram Bot (BotFather)
+## 1. Create a Bot
 
-1. Open Telegram and search for `@BotFather`.
-2. Start chat and send `/newbot`.
-3. Follow prompts for:
-- Bot display name
-- Bot username (must end with `bot`)
-4. BotFather returns a token like:
-- `123456789:AA...`
-5. Save this token securely.
+1. In Telegram, open a chat with `@BotFather` and send `/newbot`.
+2. Give it a display name, then a username ending in `bot`.
+3. BotFather replies with a token like `123456789:AA...`. Keep it somewhere safe.
 
-## 4. Get Your Chat ID
+---
 
-You need the numeric chat ID where notifications will be sent.
+## 2. Find Your Chat ID
 
-### Option A (simple): Use an ID bot
+The quick way is to message `@userinfobot` or `@myidbot`, which reply with your numeric ID.
 
-1. Message `@userinfobot` or `@myidbot`.
-2. Read the returned numeric ID.
+Or ask the Bot API: send your new bot `/start` (or any message), open `https://api.telegram.org/bot<YOUR_BOT_TOKEN>/getUpdates` and read `chat.id` from the JSON.
 
-### Option B (direct API): Use `getUpdates`
+A bot can only message a user or chat that has messaged it first, so send it `/start` either way.
 
-1. Open chat with your new bot and send `/start` (or any message).
-2. Visit:
-   - `https://api.telegram.org/bot<YOUR_BOT_TOKEN>/getUpdates`
-3. Find `chat.id` in JSON response.
+### Group chats
 
-Important:
-- Bots can only message users/chats that have interacted with the bot first.
+Add the bot to the group, send a message in the group, then use `getUpdates` to find the group's `chat.id` (usually negative) and use that as the chat ID. If the bot doesn't see group messages, check its privacy mode in BotFather.
 
-## 5. Configure This Firmware
+---
 
-You can configure Telegram fields in two ways.
+## 3. Configure the Device
 
-### Method 1: Captive Portal (first-time Wi-Fi setup)
+Open the web UI at `http://f1.local/` (or `http://<device-ip>/`), go to **Settings**, fill in **Bot token** and **Chat ID**, and click **Save settings**. The Wi-Fi setup portal only asks for Wi-Fi and timezone; Telegram is always set here.
 
-WiFiManager includes:
-- Telegram Bot Token
-- Telegram Chat ID
+Saving changed credentials sends a confirmation message. Sends run on the device's main loop, so the page shows "Sending Telegram message…" and then whether the confirmation went through.
 
-### Method 2: Web UI
+Telegram counts as enabled when both the token and the chat ID are filled in. They're stored in `/config.json` as `bot` and `chat`, with `tgOn` derived from them.
 
-Open:
-- `http://<device-ip>/`
+### Send test
 
-Set:
-- `Bot Token`
-- `Chat ID`
-
-Then save.
-
-When Telegram credentials are changed in the Web UI, the firmware sends a confirmation message to the configured chat. Sends run on the device's main loop, so the save banner shows "Sending…" and then whether that confirmation was sent.
-
-The Settings tab also includes:
-- `Send test` - sends a fresh verification message using the saved token/chat ID.
-- `Resend last` - resends the last Telegram message that was successfully sent and saved by the device.
-
-### Using `Send test`
-
-1. Open `http://<device-ip>/`.
-2. Select the Settings tab.
-3. Confirm Bot Token and Chat ID are populated.
-4. If either value changed, click `Save settings` first.
-5. Click `Send test`.
-
-Expected Telegram message:
+Click **Send test** to send a fresh message with the saved token and chat ID. If you've just changed either field, save first. You should receive:
 
 ```text
 F1 Display Telegram test
@@ -96,100 +59,43 @@ F1 Display Telegram test
 Telegram credentials are configured and this chat can receive messages.
 ```
 
-If the Web UI reports `Telegram test failed`, check the troubleshooting section below.
+### Resend last
 
-### Using `Resend last`
+**Resend last** resends the last message the device delivered successfully. It's kept in LittleFS at `/telegram_last.txt`, so it survives a reboot. It's handy after replacing credentials, but it can't recreate an event notification that never went out, and if nothing has ever been sent there's nothing to resend.
 
-Click `Resend last` from the Settings tab to resend the last Telegram message that the ESP32 successfully delivered. This message is saved to LittleFS at `/telegram_last.txt`, so it survives reboot.
+The web UI uses these endpoints: `GET /api/telegram/status`, `POST /api/telegram/test` and `POST /api/telegram/resend`.
 
-`Resend last` is useful after replacing credentials or confirming the bot still works, but it cannot recreate an event notification that never sent successfully.
+---
 
-Stored in `/config.json` as:
-- `bot`
-- `chat`
-- `tgOn`
+## Duplicates and Timing
 
-## 6. Verify Notifications Are Enabled
+Each notification goes out once per race. A bitmask is saved to config right after each send and resets only when a later race becomes current. Nothing is sent until NTP has synced, so a stale clock after a reboot can't trigger an earlier race's messages. The end-of-season summary and calendar message are tracked by year.
 
-From firmware logic:
-- `telegramEnabled` is set true when both bot token and chat ID are non-empty.
-- The Web UI confirmation or `Send test` button verifies that Telegram accepted the send.
+---
 
-So both must be configured:
-- Token
-- Chat ID
+## Troubleshooting
 
-Related local API endpoints:
-- `GET /api/telegram/status`
-- `POST /api/telegram/test`
-- `POST /api/telegram/resend`
+### No messages arrive
 
-## 7. Notification Timing in This Project
+Check that the device has internet access, the token and chat ID are correct, both fields are filled in, and you've sent `/start` to the bot (or posted in the group).
 
-Implemented notifications:
-- Race week (first notification check within the race week window)
-- Pre-session (1 hour before):
-  - Qualifying
-  - Sprint Qualifying
-  - Sprint
-  - Race
-- Results after post-race data is available
-- End-of-season summary once the final race's results and final standings are loaded (once per season)
-- Calendar published when next year's schedule appears on the sportstimes feed (once per season; folded into the summary if it is already out)
+### The web UI says "Telegram send failed"
 
-Deduplication:
-- Per-race bitmask saved to config straight after each send; it resets only when a later race becomes current.
-- Notifications wait until NTP has synced, so a stale clock after a reboot can't resolve an earlier race.
+Look for `[Telegram]` lines in the serial log, then recheck the token, the chat ID and the network.
 
-## 8. Known Behavior / Current Limitation
+### Nothing after changing the settings
 
-The device stores the last successfully sent Telegram message in LittleFS so `Resend last` can survive a reboot.
+Click **Send test**. If it fails, recheck the token and chat ID and make sure you've messaged the bot. If the test works but an event notification was missed, **Resend last** only helps when that message had already been sent successfully once.
 
-Limits:
-- If no Telegram message has ever been sent successfully, there is nothing to resend.
-- `Resend last` does not reconstruct a missed event notification; it only resends the saved last-successful message.
+---
 
-## 9. Group Chat Setup (Optional)
+## Security
 
-To notify a group:
-1. Add your bot to the group.
-2. Send a message in that group.
-3. Use `getUpdates` to find the group `chat.id` (often negative).
-4. Put that group ID into `Chat ID`.
+Treat the bot token as a secret and never commit a real token or chat ID to git. If it leaks, revoke it in BotFather and set the new one. While the web login is off, anyone on your network can read the token from the web UI; see [Web login and recovery](docs/ADMIN_ACCESS.md).
 
-If bot does not receive expected group updates, check BotFather privacy mode settings for your use case.
+---
 
-## 10. Troubleshooting
-
-### No messages received
-
-Check:
-- Device has internet access
-- Bot token is valid
-- Chat ID is correct
-- You have sent `/start` (or any message) to bot/chat
-- Telegram is enabled in config
-
-### Logs show send failed
-
-Check serial logs for `[Telegram]` lines and verify:
-- Chat ID is non-empty
-- Token is correct
-- Network is stable
-
-### Notifications not appearing after config change
-
-- Use `Send test` in the Web UI.
-- If the test fails, check token/chat ID and confirm you have sent `/start` to the bot.
-- If the test succeeds but an event notification was missed, use `Resend last` only if the previous message had already been sent successfully.
-
-## 11. Security Notes
-
-- Treat bot token as a secret.
-- Do not commit real bot tokens/chat IDs to git.
-- Rotate token via BotFather if exposed.
-
-## 12. References
+## References
 
 - Telegram Bot API: https://core.telegram.org/bots/api
 - BotFather: https://t.me/BotFather
