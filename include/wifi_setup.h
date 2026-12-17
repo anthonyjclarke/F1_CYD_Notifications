@@ -29,27 +29,22 @@ void wmSaveParamsCallback() {
 bool setupWiFi(AppConfig& cfg) {
     _wmConfigPtr = &cfg;
 
-    // Enable RF entropy before creating a device-unique administrator password.
     if (!WiFi.mode(WIFI_STA)) {
         DBG_ERROR("[WiFi] Could not initialize WiFi");
         ESP.restart();
         return false;
     }
-    if (!adminCredentials.begin()) {
-        // A generated, local-only ephemeral key can still secure the setup AP;
-        // management HTTP remains closed until the password is durably stored.
-        DBG_ERROR("[Admin] Credential storage unavailable; management access disabled");
-    }
+    adminAccess.begin();
+    DBG_INFO("[Admin] Web login %s", adminAccess.enabled() ? "on" : "off");
 
     WiFiManager wm;
     wm.setDebugOutput(false);  // Its debug paths can print the setup AP password.
     wm.setConfigPortalTimeout(WIFI_TIMEOUT_SEC);
     wm.setAPCallback([](WiFiManager*) {
-        adminCredentialsVisible.store(true);
-        drawAdminAccessScreen(adminCredentials.password(), adminCredentials.ready());
+        drawStatusMessage("Join WiFi: " WIFI_AP_NAME);
     });
     // Never copy saved Telegram secrets into a provisioning page. Parameters
-    // are edited through the authenticated web UI after Wi-Fi is established.
+    // are edited through the web UI after Wi-Fi is established.
 
     // Add custom parameters
     wmTzParam   = new WiFiManagerParameter("tz",   "Timezone (IANA)", cfg.timezone, 48);
@@ -65,7 +60,9 @@ bool setupWiFi(AppConfig& cfg) {
     // alongside the captive portal on a device with no WiFi.
     wm.setConfigPortalBlocking(false);
 #endif
-    bool connected = wm.autoConnect(WIFI_AP_NAME, adminCredentials.password());
+    // Open hotspot unless web login is on - then it shares the login password.
+    bool connected = wm.autoConnect(WIFI_AP_NAME,
+                                    adminAccess.enabled() ? adminAccess.password() : nullptr);
 #if IMPROV_SETUP_ENABLED
     while (!connected && wm.getConfigPortalActive()) {
         if (wm.process()) { connected = true; break; }
@@ -77,11 +74,6 @@ bool setupWiFi(AppConfig& cfg) {
     // Clean up
     delete wmTzParam;   wmTzParam = nullptr;
     _wmConfigPtr = nullptr;
-
-    if (adminCredentialsVisible.load()) {
-        drawSplashScreen();  // Remove every credential pixel before capture resumes.
-        adminCredentialsVisible.store(false);
-    }
 
     if (connected) {
         DBG_INFO("[WiFi] Connected. IP: %s, RSSI: %d dBm",

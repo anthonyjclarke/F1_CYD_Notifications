@@ -9,7 +9,7 @@
 // #define, not constexpr: display_renderer.h formats it with "%s" and the
 // tooling reads either form. PROJECT_NAME is frozen - Improv reports it and
 // ESP Web Tools offers "Update" only when it matches the manifest name.
-#define FIRMWARE_VERSION    "0.10.0"
+#define FIRMWARE_VERSION    "0.11.0"
 #define PROJECT_NAME        "F1_CYD_Notifications"
 #define PROJECT_DISPLAY_NAME "F1 CYD Notifications"
 #define PROJECT_AUTHOR      "Anthony Clarke"
@@ -65,7 +65,7 @@
 #define SCHEDULE_URL_FMT    "https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/%u.json"
 // Results/standings source: Jolpica F1 API — https://github.com/jolpica/jolpica-f1
 #define JOLPICA_URL_FMT     "https://api.jolpi.ca/ergast/f1/%u"
-#define DEFAULT_SEASON      2026        // First boot / config without a "season" key
+#define DEFAULT_SEASON      2027        // First boot / config without a "season" key (docs/SEASON_ROLLOVER.md)
 
 // --- Timing Constants ---
 #define SCHEDULE_REFRESH_MS     (24UL * 60 * 60 * 1000)  // 24 hours
@@ -120,13 +120,15 @@
 // --- Web Server ---
 #define WEB_SERVER_PORT      80
 
-// --- Local administrator access ---
+// --- Optional web login (off by default; set up in the web UI Settings tab) ---
 #define ADMIN_USERNAME          "admin"
 #define ADMIN_NVS_NAMESPACE     "f1-admin"
-#define ADMIN_PASSWORD_LENGTH   32   // 16 random bytes encoded as hex
+#define ADMIN_DEFAULT_PASSWORD  "Password"   // until changed in Settings / after BOOT reset
+#define ADMIN_PASSWORD_MIN      8U    // WPA2 limits: the setup hotspot reuses it when login is on
+#define ADMIN_PASSWORD_MAX      63U
 #define ADMIN_BUTTON_DEBOUNCE_MS 30UL
-#define ADMIN_RESET_HOLD_MS     5000UL
-#define ADMIN_REVEAL_MS         20000UL
+#define ADMIN_RESET_HOLD_MS     5000UL   // hold BOOT, then release: login off + default password
+#define ADMIN_MESSAGE_MS        5000UL   // "reset failed" message time
 #define ADMIN_MAX_POST_BYTES    2048U
 #define ADMIN_MAX_OTA_BYTES     (2UL * 1024 * 1024)
 

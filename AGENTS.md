@@ -18,9 +18,9 @@ Run the deterministic display regression checks with `python3 tests/host/run_tes
 
 Run parser regressions with `python3 tests/improv/run_tests.py`. These compile the production vendored Improv source with serial/Wi-Fi stubs and fatal sanitizer checks. See `tests/improv/README.md` for malformed-input, recovery and installer reply coverage; actual Web Serial and provisioning still require hardware checks. Synthetic schedule/configuration inputs and their current coverage limits are documented in `tests/fixtures/README.md`.
 
-Run `python3 tests/admin/run_tests.py` for administrator credential, recovery-button and early request-guard regressions. Native browser/Digest, actual provisioning, GPIO0 and NVS still need hardware checks; see `docs/ADMIN_ACCESS.md`.
+Run `python3 tests/admin/run_tests.py` for web login storage, BOOT reset and early request-guard regressions. Native browser/Digest, actual provisioning, GPIO0 and NVS still need hardware checks; see `docs/ADMIN_ACCESS.md`.
 
-Run `python3 tools/preview_race_animation.py` for a browser preview in the system temporary directory. Its animation strip uses actual host-rendered pixels; surrounding browser text only approximates the TFT layout. The preview also creates a contact sheet for visual inspection.
+Run `python3 tools/screens/render_screens.py` after any display change to regenerate the documentation screens in `images/tft/` from the real renderer; `--compare <dir>` diffs them against device screenshot BMPs. Do not hand-edit those images. `python3 tools/screens/render_webui.py --device <ip>` recaptures `images/WebUI_*.jpg` with headless Chrome from the firmware page, without signing in; login-protected data is placeholder, so never swap in real `/api/status` or `/api/config` output. Run `python3 tools/preview_race_animation.py` for a browser preview in the system temporary directory. Its animation strip uses actual host-rendered pixels; surrounding browser text only approximates the TFT layout. The preview also creates a contact sheet for visual inspection.
 
 For display changes, build firmware, run the relevant host checks, and describe remaining physical checks. Check animation smoothness, colors, text placement, session boundaries and normal rotation on the CYD. Touch input was removed at the user's request; do not reintroduce it for skip, advance or recovery flows. Do not claim hardware validation from a successful compile or host framebuffer test. Uploads, release publishing and erases require task authorization; a local build alone is not an upload request.
 
@@ -36,7 +36,7 @@ For display changes, build firmware, run the relevant host checks, and describe 
 
 `include/config_manager.h` owns LittleFS configuration/cache access. `include/telegram_handler.h` formats and sends messages and maintains notification deduplication. `include/wifi_setup.h` owns captive portal setup.
 
-`include/admin_access.h` owns immutable per-boot administrator credentials in the `f1-admin` NVS namespace, the atomic secret-screen flag and BOOT event handling. `include/admin_web_access.h` owns the header-time guard registered before every other web handler. Keep ElegantOTA native authentication enabled as well; normal middleware runs after upload callbacks. BOOT recovery deletes only the administrator password and restarts after release. Never log credentials or permit TFT captures while that local secret screen is visible.
+`include/admin_access.h` owns the optional web login (off by default, password `Password`) in the `f1-admin` NVS namespace and the BOOT reset button. `include/admin_web_access.h` owns the header-time guard registered before every other web handler; it always applies origin and body-size checks and adds Digest only when login is on. `POST /api/access` changes the login and calls `applyOtaAuth()` so ElegantOTA's native authentication stays in step. Never log the password.
 
 `include/web_server.h` contains both HTTP handlers and the complete embedded HTML/CSS/JavaScript UI. Edit its inline About content there. `archive/web_about.h` and `archive/track_images.h` are unused historical scaffolding.
 

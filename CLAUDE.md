@@ -1,6 +1,6 @@
 # Project: F1 CYD Notifications
 
-F1 race schedule display and Telegram notification system for ESP32-2432S028R. Fetches the active season's schedule from sportstimes GitHub JSON and post-race results from Jolpica API. Cycles through countdown, event details, and session schedule during race week; post-race screens (winner, standings) for 3 days after GP. After the final GP: off-season champions/final-standings rotation, an end-of-season Telegram summary, and polling for next year's calendar. Sends Telegram notifications for race week start, key sessions, and results. Current version 0.10.0.
+F1 race schedule display and Telegram notification system for ESP32-2432S028R. Fetches the active season's schedule from sportstimes GitHub JSON and post-race results from Jolpica API. Cycles through countdown, event details, and session schedule during race week; post-race screens (winner, standings) for 3 days after GP. After the final GP: off-season champions/final-standings rotation, an end-of-season Telegram summary, and polling for next year's calendar. Sends Telegram notifications for race week start, key sessions, and results. Current version 0.11.0.
 
 ## Hardware
 - **MCU**: ESP32-2432S028R (2.8" Cheap Yellow Display)
@@ -38,7 +38,7 @@ F1 race schedule display and Telegram notification system for ESP32-2432S028R. F
 - `/telegram_last.txt` — last successfully sent Telegram message for Web UI resend
 - `/results.json` — defined but unused
 - Notifications: per-round sent bitmask persisted (not re-sent across reboots)
-- NVS namespace `f1-admin`, key `password` — administrator password; BOOT long-press deletes only this key
+- NVS namespace `f1-admin`: `auth` (bool, login required) + `password` (8–63 chars). Missing `auth` ⇒ defaults written: login off, `Password` (first boot, BOOT reset, 0.10.0 upgrade). BOOT long-press deletes only `auth`. `adminAccess` is changed only from web handlers (AsyncTCP task) after `setup()` – keep it that way or add locking.
 
 ## Architecture Notes
 - **Display state machine** (`determinePhase()`): Maps time vs race timestamps to three modes: idle (single countdown), race-week (8s rotation: COUNTDOWN→EVENT_DETAILS→SCHEDULE; adds WINNER→DRIVERS→CONSTRUCTORS if results cached), post-race (10s rotation: WINNER→DRIVERS→CONSTRUCTORS→NEXT_RACE for 3 days). Respects `FORCE_POST_RACE_TEST_DISPLAYS` compile flag to bypass time logic.

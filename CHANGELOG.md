@@ -17,6 +17,27 @@ Version scheme: `MAJOR.MINOR.PATCH`
 
 ## [Unreleased]
 
+## [0.11.0] 17-12-2026
+
+### Added
+
+- `tools/screens/render_screens.py`: renders every TFT screen from the firmware's drawing code (pixel-accurate TFT_eSPI stand-in, real fonts) into `images/tft/`, with car-pass GIFs and a contact sheet. `--compare` diffs against device screenshots; the six off-season captures on 17-12-2026 matched exactly.
+- 2027 release marker: a red "2027 SEASON" badge on the startup credits screen, the season beside the version on the boot splash, and "2027 season release" in the serial boot banner. All three come from `DEFAULT_SEASON`, so next year's bump updates them.
+- `tools/screens/render_webui.py`: captures the five web UI tabs with headless Chrome from the firmware's own page, using the device's public data and placeholder values for login-protected fields (no Telegram token, MAC or Wi-Fi name in published images).
+- `docs/SEASON_ROLLOVER.md`: how the device finishes a season and switches to the next, with the timeline, Telegram messages, reboot behaviour, `DEFAULT_SEASON` and log lines to check.
+
+### Changed
+
+- README screens refreshed: all 16 TFT screens (startup, race week, live session, post-race, off-season, BOOT reset) replace the three v0.3.0 photos, and the display state flow is now a Mermaid diagram including the off-season. Web UI screenshots recaptured for 0.11.0 (Settings now shows the web login section) and shown as a thumbnail grid. Screen images added to `docs/SEASON_ROLLOVER.md` and `docs/ADMIN_ACCESS.md`.
+- Web login is now optional and off by default. Settings → Security turns it on and sets the password (8–63 characters, default `Password`); the change applies immediately, including to ElegantOTA. The setup hotspot is open unless login is on, when it uses the same password.
+- `DEFAULT_SEASON` is now 2027, so a fresh install or erased device loads the 2027 calendar directly instead of catching up from 2026. Devices with a saved season are unaffected.
+- BOOT long-hold (5 s, then release) now turns login off and restores the default password, then restarts.
+- Devices upgrading from 0.10.0 drop the generated 32-character password and come up open with the default.
+
+### Removed
+
+- Generated per-device password, its TFT display at boot and in the setup portal, the BOOT short-press reveal, and the screenshot block that protected that screen.
+
 ## [0.10.0] 17-12-2026
 
 ### Added

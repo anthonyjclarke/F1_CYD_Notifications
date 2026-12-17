@@ -22,7 +22,6 @@
 #include "debug.h"
 #include "time_utils.h"
 #include "display_renderer.h"
-#include "admin_access.h"
 
 static SPIClass screenshotSdSpi(HSPI);
 static bool screenshotSdReady = false;
@@ -227,10 +226,6 @@ bool requestScreenshotToRam() {
 // Capture the full TFT into a heap-allocated 24-bit BMP.
 // Must be called from the main loop (same context as all other TFT operations).
 static bool captureScreenshotToRam() {
-    if (adminCredentialsVisible.load()) {
-        strlcpy(screenshotLastError, "Credentials are displayed", sizeof(screenshotLastError));
-        return false;
-    }
     if (screenshotBusy) {
         DBG_WARN("[Shot] RAM capture skipped: busy");
         return false;
@@ -333,10 +328,6 @@ bool requestScreenshot(const char* reason = "manual") {
 // Capture the full TFT into a BMP file.
 // Returns true on successful write.
 bool captureScreenshotNow(const char* reason = "manual") {
-    if (adminCredentialsVisible.load()) {
-        strlcpy(screenshotLastError, "Credentials are displayed", sizeof(screenshotLastError));
-        return false;
-    }
     if (!screenshotSdReady) {
         DBG_WARN("[Shot] Capture failed: SD not ready");
         return false;

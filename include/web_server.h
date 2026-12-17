@@ -58,6 +58,8 @@ label{display:block;font-size:12px;color:var(--muted)}
 input,select{display:block;width:100%;border:1px solid var(--edge);border-radius:6px;padding:8px 10px;background:#fff;color:var(--ink);margin:4px 0 0}
 input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--red);outline-offset:1px}
 input[type=range]{padding:0;border:0;background:none;accent-color:var(--red)}
+label.check{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink);margin:0 0 14px}
+label.check input{display:inline;width:auto;margin:0;accent-color:var(--red)}
 .badge{position:relative;border-left:4px solid #6f8f7a;border-radius:6px;background:#eaf1e9;padding:12px 44px 12px 16px;margin:16px 0;font-size:14px}
 .badge-close{position:absolute;top:6px;right:6px;background:none;border:0;color:var(--muted);font-size:20px;line-height:1;padding:4px 9px}
 .badge-close:hover{color:var(--ink);filter:none}
@@ -218,7 +220,6 @@ footer a{color:var(--muted)}
 <section class="panel">
   <p class="eyebrow">Time</p>
   <h2>Timezone &amp; NTP</h2>
-  <p class="sub">Administrator access: press BOOT on the display to show its password. Hold BOOT for five seconds, then release, to reset only that password.</p>
   <p class="sub">Session times on the display and here follow this timezone.</p>
   <div class="form-grid">
     <label>Timezone<select id="tz" name="tz"></select></label>
@@ -253,6 +254,21 @@ footer a{color:var(--muted)}
 
 <div class="actions"><button type="submit">Save settings</button></div>
 </form>
+
+<section class="panel">
+  <p class="eyebrow">Security</p>
+  <h2>Web login</h2>
+  <p class="sub">Off by default. When on, Settings, Diagnostics and firmware updates ask for username <b>admin</b> and this password, and the setup hotspot uses it too. The Schedule tab stays open to everyone.</p>
+  <label class="check"><input type="checkbox" id="authOn"> Require login</label>
+  <div class="form-grid">
+    <label>New password<input type="password" id="pw1" autocomplete="new-password" placeholder="Leave blank to keep current"></label>
+    <label>Confirm new password<input type="password" id="pw2" autocomplete="new-password"></label>
+  </div>
+  <p class="footnote">8&ndash;63 characters. The default password is <b>Password</b>. Forgotten it? Hold BOOT on the display for 5 seconds, then release: login turns off and the password goes back to the default.</p>
+  <div class="actions" style="margin-top:16px">
+    <button type="button" class="secondary" onclick="saveAccess()">Save login</button>
+  </div>
+</section>
 </div>
 
 <!-- System / Diagnostics Tab -->
@@ -348,7 +364,7 @@ async function showTab(t) {
     } catch(e) {
       adminUnlocked = false;
       $('msg').className = 'msg err';
-      $('msg').textContent = 'Administrator access required. Press BOOT on the display to show the password.';
+      $('msg').textContent = 'Sign-in required (username admin). Forgotten the password? Hold BOOT on the display for 5 s, then release.';
       return;
     }
   }
@@ -415,6 +431,7 @@ async function loadConfig() {
     $('bot').value  = c.bot    || '';
     $('chat').value = c.chat   || '';
     bright.value    = c.bright ?? 128;   // 0 = auto, keep it
+    $('authOn').checked = !!c.auth;
     $('brightVal').textContent = brightLabel(bright.value);
   } catch(e) { throw e; }
 }
@@ -614,6 +631,29 @@ $('configForm').onsubmit = async (e) => {
   }
   setTimeout(() => msg.className = 'msg', 8000);
 };
+
+async function saveAccess() {
+  const msg = $('msg');
+  const pw = $('pw1').value;
+  msg.className = 'msg err';
+  if (pw !== $('pw2').value) { msg.textContent = 'Passwords do not match'; return; }
+  if (pw && (pw.length < 8 || pw.length > 63 || /[^\x20-\x7e]/.test(pw))) {
+    msg.textContent = 'Password must be 8\u201363 plain characters'; return;
+  }
+  try {
+    const body = new URLSearchParams({auth: $('authOn').checked ? '1' : '0', password: pw});
+    const r = await fetch('/api/access', {method:'POST', body});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    $('pw1').value = $('pw2').value = '';
+    msg.className = 'msg ok';
+    msg.textContent = d.auth ? 'Login on \u2013 sign in as admin with ' + (pw ? 'the new password' : 'the current password')
+                             : 'Login off \u2013 no sign-in needed';
+  } catch(e) {
+    msg.textContent = 'Login not saved: ' + e.message;
+  }
+  setTimeout(() => msg.className = 'msg', 10000);
+}
 
 // --- Schedule Tab ---
 let schedSessions = [];
@@ -953,6 +993,12 @@ static void sendTelegramQueueResponse(AsyncWebServerRequest* request, bool allow
     request->send(code, "application/json", json);
 }
 
+// ElegantOTA checks its own credentials too (upload chunks bypass later middleware).
+static void applyOtaAuth() {
+    if (adminAccess.enabled()) ElegantOTA.setAuth(ADMIN_USERNAME, adminAccess.password());
+    else ElegantOTA.clearAuth();
+}
+
 void setupWebServer(AppConfig& cfg) {
     _webConfigPtr = &cfg;
     server.addHandler(new AdminGuardHandler());
@@ -969,6 +1015,23 @@ void setupWebServer(AppConfig& cfg) {
         String json;
         serializeJson(doc, json);
         request->send(200, "application/json", json);
+    });
+    // Web login on/off and password. Runs in the AsyncTCP task, like every reader.
+    server.on("/api/access", HTTP_POST, [](AsyncWebServerRequest* request) {
+        bool enable = request->hasParam("auth", true) &&
+                      request->getParam("auth", true)->value() == "1";
+        String pw = request->hasParam("password", true) ? request->getParam("password", true)->value() : String();
+        if (pw.length() && !AdminAccess::validPassword(pw.c_str())) {
+            request->send(400, "application/json", "{\"error\":\"Password must be 8-63 plain characters\"}");
+            return;
+        }
+        if (!adminAccess.update(enable, pw.c_str())) {
+            request->send(500, "application/json", "{\"error\":\"Could not save\"}");
+            return;
+        }
+        applyOtaAuth();
+        DBG_INFO("[Admin] Web login %s%s", enable ? "on" : "off", pw.length() ? ", password changed" : "");
+        request->send(200, "application/json", enable ? "{\"ok\":true,\"auth\":true}" : "{\"ok\":true,\"auth\":false}");
     });
     server.on("/api/admin", HTTP_GET, [](AsyncWebServerRequest* request) {
         AsyncWebServerResponse* response = request->beginResponse(200, "application/json", "{\"authenticated\":true}");
@@ -1002,6 +1065,7 @@ void setupWebServer(AppConfig& cfg) {
         doc["bot"]    = _webConfigPtr->botToken;
         doc["chat"]   = _webConfigPtr->chatId;
         doc["bright"] = _webConfigPtr->brightness;
+        doc["auth"]   = adminAccess.enabled();
         String json;
         serializeJson(doc, json);
         request->send(200, "application/json", json);
@@ -1326,10 +1390,6 @@ void setupWebServer(AppConfig& cfg) {
     // POST screenshot capture — queued for main-loop execution
     // Works with or without SD card: SD path saves to file, RAM path captures to heap buffer.
     server.on("/api/screenshot", HTTP_POST, [](AsyncWebServerRequest* request) {
-        if (adminCredentialsVisible.load()) {
-            request->send(409, "application/json", "{\"error\":\"Credentials are displayed\"}");
-            return;
-        }
         JsonDocument doc;
 
         if (isScreenshotReady()) {
@@ -1355,8 +1415,9 @@ void setupWebServer(AppConfig& cfg) {
 
     // ElegantOTA
     // Native authentication also protects upload chunks, which execute before
-    // normal request middleware. These credentials stay immutable until reboot.
-    ElegantOTA.begin(&server, ADMIN_USERNAME, adminCredentials.password());
+    // normal request middleware. Kept in step with the web login by applyOtaAuth().
+    ElegantOTA.begin(&server);
+    applyOtaAuth();
 
     server.begin();
     DBG_INFO("[Web] Server started on port %d", WEB_SERVER_PORT);
