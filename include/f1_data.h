@@ -327,9 +327,14 @@ bool fetchSchedule() {
     }
     DBG_INFO("[F1] Schedule received (%d bytes)", json.length());
 
-    // Cache and parse
+    // Parse first: a truncated or malformed 200 must not replace a good /races.json.
+    // parseSchedule() leaves the loaded races untouched when it returns false.
+    if (!parseSchedule(json)) {
+        DBG_WARN("[F1] Downloaded schedule rejected - keeping the cached copy");
+        return false;
+    }
     cacheSchedule(json);
-    return parseSchedule(json);
+    return true;
 }
 
 // Off-season: look for next year's calendar on the feed. When it is there (and has GP

@@ -282,9 +282,14 @@ void checkPostRaceExpiry() {
     if (wasInPostRace && !inPostRace) {
         DBG_INFO("[Main] Post-race window ended — refreshing schedule for next race");
         if (fetchSchedule()) {
-            requestRedraw();
             lastScheduleFetch = millis();
+        } else {
+            // Offline or a bad download: re-pick the current race from the cache so the
+            // finished race doesn't stay current (and show as race week) until the 24h refresh.
+            DBG_WARN("[Main] Schedule refresh failed — re-parsing the cached schedule");
+            loadScheduleFromCache();
         }
+        requestRedraw();
     }
     wasInPostRace = inPostRace;
 }

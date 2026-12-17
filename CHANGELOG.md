@@ -17,6 +17,31 @@ Version scheme: `MAJOR.MINOR.PATCH`
 
 ## [Unreleased]
 
+### Added
+
+- `LICENSE`: the project is now open source under the MIT License (© 2026 Anthony Clarke). The README has a Licence section that covers the vendored Improv library's own MIT licence and an unofficial-fan-project and F1 trademark notice; the licence badge now reads from GitHub.
+
+### Fixed
+
+- A schedule download that fails to parse (for example a truncated HTTP 200) no longer overwrites the good `/races.json` cache. `fetchSchedule()` now parses first and caches only on success, as the next-season check already did.
+- NTP resync after a Wi-Fi reconnect now actually runs. `resyncNTP()` used `setInterval(1)`, `events()`, `setInterval(3600)`, which in ezTime cancelled the pending sync and pushed it an hour out (leaving Telegram muted on a fallback-clock boot). It now calls `updateNTP()`.
+- When the schedule refresh at the end of a post-race window fails, the cached schedule is re-parsed, so the finished race no longer stays current and shows as race week until the next 24-hour refresh.
+- `tests/host/stubs/ezTime.h`: added `updateNTP()` for the resync change.
+
+### Changed
+
+- Restored the `.gitignore` entries for `.DS_Store`, `*.bin`, `*.elf`, `_site/` and `__pycache__/`, which an uncommitted edit had removed.
+
+- Documentation review against the 0.11.0 code, rewritten in a plainer voice and trimmed of repetition without dropping detail.
+  - `README.md`: redesigned for GitHub with a 2027 season callout up front, a full badge row (season, latest release, release date, firmware build, last commit, browser installer, board, platform, PlatformIO, Telegram, licence), a feature summary, and collapsible reference sections. The HTTP API table now lists every route (`/api/info`, `/api/admin`, `/api/access` and `/favicon.ico` were missing), the config key table lists all 13 keys (`notGp`, `resGp`, `season`, `seasonEnd` and `calYear` were missing), and the main-loop table includes the Improv, Telegram queue, off-season, NTP recovery and timezone-change tasks.
+  - `TELEGRAM_SETUP.md`: no longer says the captive portal takes the bot token and chat ID (it only takes Wi-Fi and timezone); the failure message is quoted as the web UI shows it ("Telegram send failed").
+  - `FUNCTIONAL_SPEC.md`: corrected the captive portal fields in the known gaps; added the boot IP hold, the boot-time results fetch and the LED colours.
+  - `CLAUDE.md` and `AGENTS.md`: current release 0.11.0 for the 2027 season; captive portal quirk corrected; `resyncNTP()` no longer described as working.
+  - `docs/CODE_ANALYSIS.md`: added the 18-12-2026 code review (schedule cached before parsing, `resyncNTP()` cancelling the pending NTP sync, no cache fallback at post-race expiry, GP-time changes breaking notification ownership, round-old standings, DNS rebinding and other web security gaps, shared AsyncTCP state, the 40 KB page copy, input limits and dead code). No firmware behaviour changed.
+  - `docs/SEASON_ROLLOVER.md`: the log line table now matches the strings the firmware prints (six of eight had drifted) and includes the calendar check HTTP error line.
+  - `docs/ADMIN_ACCESS.md`: `/api/admin` is clearly behind the guard; oversized bodies get `413`.
+  - `docs/BASELINE.md`, `docs/IMPLEMENTATION_PLAN.md`, `docs/WEB_INSTALLER.md` and the test READMEs: tightened without dropping evidence; no task status changed.
+
 ## [0.11.0] 17-12-2026
 
 ### Added

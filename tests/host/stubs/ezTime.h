@@ -22,6 +22,7 @@ public:
 inline time_t lastNtpUpdateTime() { return 0; }
 inline void setServer(const char*) {}
 inline void setInterval(int) {}
+inline void updateNTP() {}
 inline void events() {}
 inline bool waitForSync(int) { return false; }
 inline void setTime(time_t value) { fakeUtc = value; }
