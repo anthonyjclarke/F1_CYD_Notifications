@@ -1,6 +1,6 @@
 # Project: F1 CYD Notifications
 
-F1 race schedule display and Telegram notification system for ESP32-2432S028R. Fetches the active season's schedule from sportstimes GitHub JSON and post-race results from Jolpica API. Cycles through countdown, event details, and session schedule during race week; post-race screens (winner, standings) for 3 days after GP. After the final GP: off-season champions/final-standings rotation, an end-of-season Telegram summary, and polling for next year's calendar. Sends Telegram notifications for race week start, key sessions, and results. Current version 0.11.0, the 2027 season release (`DEFAULT_SEASON` 2027).
+F1 race schedule display and Telegram notification system for ESP32-2432S028R. Fetches the active season's schedule from sportstimes GitHub JSON and post-race results from Jolpica API. Cycles through countdown, event details, and session schedule during race week; post-race screens (winner, standings) for 3 days after GP. After the final GP: off-season champions/final-standings rotation, an end-of-season Telegram summary, and polling for next year's calendar. Sends Telegram notifications for race week start, key sessions, and results. Current version 0.11.1, a 2027 season release (`DEFAULT_SEASON` 2027).
 
 ## Hardware
 - **MCU**: ESP32-2432S028R (2.8" Cheap Yellow Display)

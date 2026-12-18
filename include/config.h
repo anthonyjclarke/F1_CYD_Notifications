@@ -9,7 +9,7 @@
 // #define, not constexpr: display_renderer.h formats it with "%s" and the
 // tooling reads either form. PROJECT_NAME is frozen - Improv reports it and
 // ESP Web Tools offers "Update" only when it matches the manifest name.
-#define FIRMWARE_VERSION    "0.11.0"
+#define FIRMWARE_VERSION    "0.11.1"
 #define PROJECT_NAME        "F1_CYD_Notifications"
 #define PROJECT_DISPLAY_NAME "F1 CYD Notifications"
 #define PROJECT_AUTHOR      "Anthony Clarke"
