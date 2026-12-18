@@ -17,6 +17,8 @@ Version scheme: `MAJOR.MINOR.PATCH`
 
 ## [Unreleased]
 
+## [0.11.1] 18-12-2026
+
 ### Added
 
 - `LICENSE`: the project is now open source under the MIT License (© 2026 Anthony Clarke). The README has a Licence section that covers the vendored Improv library's own MIT licence and an unofficial-fan-project and F1 trademark notice; the licence badge now reads from GitHub.

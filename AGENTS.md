@@ -4,7 +4,7 @@
 
 This is Arduino C++ firmware for the ESP32-2432S028R Cheap Yellow Display. It displays the active season's F1 schedule, session countdowns, post-race results and an off-season champions/final-standings rotation, sends optional Telegram notifications, and serves a local configuration UI with ElegantOTA.
 
-Firmware identity and behavior constants live in `include/config.h`. The current release is `0.11.0`, built for the 2027 season (`DEFAULT_SEASON`). Outstanding findings are in `docs/CODE_ANALYSIS.md`; don't assume behavior is correct just because a comment describes it.
+Firmware identity and behavior constants live in `include/config.h`. The current release is `0.11.1`, built for the 2027 season (`DEFAULT_SEASON`). Outstanding findings are in `docs/CODE_ANALYSIS.md`; don't assume behavior is correct just because a comment describes it.
 
 Read applicable instructions and inspect `git status --short` before editing. Preserve unrelated user changes. This repository has no general-purpose application runtime or package manager beyond PlatformIO and the optional Python tools.
 

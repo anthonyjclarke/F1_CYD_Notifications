@@ -33,7 +33,7 @@
 </p>
 
 > [!IMPORTANT]
-> **Updated for the 2027 season.** Release 0.11.0 is built for 2027: a fresh install loads the 2027 calendar straight away, and the startup screen, boot splash and serial banner all carry a red **2027 SEASON** marker. A device already running 2026 doesn't need reflashing. It finishes 2026 with a champions and final-standings rotation, then moves to 2027 by itself once the calendar is published; the test board did exactly that at the end of 2026. See [Season rollover](docs/SEASON_ROLLOVER.md).
+> **Updated for the 2027 season.** Releases from 0.11.0 on are built for 2027: a fresh install loads the 2027 calendar straight away, and the startup screen, boot splash and serial banner all carry a red **2027 SEASON** marker. A device already running 2026 doesn't need reflashing. It finishes 2026 with a champions and final-standings rotation, then moves to 2027 by itself once the calendar is published; the test board did exactly that at the end of 2026. See [Season rollover](docs/SEASON_ROLLOVER.md).
 
 ---
 
